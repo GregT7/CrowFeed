@@ -48,7 +48,7 @@ python src/machine/main.py --mock
 
 The mock window shows the slot. Press **SPACE** to spin. Press **M** to mute or unmute the game sounds. Press **ESC** or **Q** to quit.
 
-Phone live view while that process is running: [http://127.0.0.1:5000/](http://127.0.0.1:5000/)
+Phone live view while that process is running: [http://127.0.0.1:5000/](http://127.0.0.1:5000/). After Start live view, Record starts a recording and a second press stops it. Mock mode on this laptop records the mock camera and mic.
 
 Bench helpers:
 

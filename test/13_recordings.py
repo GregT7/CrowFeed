@@ -103,8 +103,11 @@ def main() -> int:
             wait_until_up(base)
 
             with http_get(base + "/") as response:
+                html = response.read().decode("utf-8", errors="replace")
                 if response.status != 200:
                     failures.append(f"GET / status {response.status}")
+                if 'id="record"' not in html:
+                    failures.append("live view HTML missing the record button")
             with http_get(base + "/health") as response:
                 payload = read_json(response)
                 if not payload.get("ok"):

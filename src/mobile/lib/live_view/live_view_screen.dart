@@ -3,16 +3,22 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../recordings/recordings_client.dart';
 import 'live_session.dart';
 import 'machine_address.dart';
 import 'sound_player.dart';
 
 /// The machine's camera and microphone, live.
 ///
-/// Story US-L01 in `spec/stories.md`. Choosing a camera (US-L02) and recording
-/// (US-L03) are not built yet.
+/// Story US-L01 in `spec/stories.md`. Recording start/stop (US-L03) uses the
+/// same machine recorder as the Recordings tab. Choosing a camera (US-L02) is
+/// not built yet.
 class LiveViewScreen extends StatefulWidget {
-  const LiveViewScreen({super.key});
+  const LiveViewScreen({super.key, this.client});
+
+  /// When set, skip creating a recordings client from the watched address.
+  /// Used by tests.
+  final RecordingsClient? client;
 
   @override
   State<LiveViewScreen> createState() => _LiveViewScreenState();
@@ -34,6 +40,12 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   bool _muted = false;
   String? _addressError;
 
+  RecordingsClient? _recordClient;
+  bool _ownsRecordClient = false;
+  bool _recording = false;
+  bool _recordBusy = false;
+  String? _recordError;
+
   @override
   void initState() {
     super.initState();
@@ -41,7 +53,10 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     _lifecycle = AppLifecycleListener(
       onHide: _disconnect,
       onShow: () {
-        if (_machine != null) _connect();
+        if (_machine != null) {
+          _connect();
+          _refreshRecording();
+        }
       },
     );
     loadMachineAddress().then((saved) {
@@ -52,6 +67,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   @override
   void dispose() {
     _disconnect();
+    _closeRecorder();
     _lifecycle.dispose();
     _address.dispose();
     super.dispose();
@@ -65,18 +81,24 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       _addressError = machine == null
           ? 'Enter an address like 192.168.1.20'
           : null;
+      _recordError = null;
     });
     if (machine == null) return;
     FocusScope.of(context).unfocus();
     saveMachineAddress(_address.text.trim());
     _connect();
+    _openRecorder(machine);
   }
 
   void _stop() {
     _disconnect();
+    _closeRecorder();
     setState(() {
       _machine = null;
       _frame = null;
+      _recording = false;
+      _recordBusy = false;
+      _recordError = null;
     });
   }
 
@@ -116,6 +138,65 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       _frame = jpeg;
       _lost = false;
     });
+  }
+
+  void _openRecorder(Uri machine) {
+    _closeRecorder();
+    if (widget.client != null) {
+      _recordClient = widget.client;
+      _ownsRecordClient = false;
+    } else {
+      _recordClient = RecordingsClient(machine);
+      _ownsRecordClient = true;
+    }
+    _refreshRecording();
+  }
+
+  void _closeRecorder() {
+    if (_ownsRecordClient) _recordClient?.close();
+    _recordClient = null;
+    _ownsRecordClient = false;
+  }
+
+  Future<void> _refreshRecording() async {
+    final client = _recordClient;
+    if (client == null) return;
+    try {
+      final list = await client.list();
+      if (!mounted || _recordClient != client) return;
+      setState(() {
+        _recording = list.recording;
+        _recordError = null;
+      });
+    } on Exception {
+      // Watching can continue if the recorder status is late.
+    }
+  }
+
+  Future<void> _toggleRecord() async {
+    final client = _recordClient;
+    if (client == null || _recordBusy) return;
+    setState(() {
+      _recordBusy = true;
+      _recordError = null;
+    });
+    try {
+      if (_recording) {
+        await client.stop();
+      } else {
+        await client.start();
+      }
+      final list = await client.list();
+      if (!mounted || _recordClient != client) return;
+      setState(() => _recording = list.recording);
+    } on Exception catch (error) {
+      if (!mounted || _recordClient != client) return;
+      setState(() => _recordError = error.toString());
+    } finally {
+      if (mounted && _recordClient == client) {
+        setState(() => _recordBusy = false);
+      }
+    }
   }
 
   @override
@@ -159,6 +240,20 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
             icon: Icon(watching ? Icons.stop : Icons.play_arrow),
             label: Text(watching ? 'Stop' : 'Watch'),
           ),
+          if (watching) ...[
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _recordBusy ? null : _toggleRecord,
+              icon: Icon(
+                _recording ? Icons.stop : Icons.fiber_manual_record,
+              ),
+              label: Text(_recording ? 'Stop recording' : 'Record'),
+            ),
+            if (_recordError != null) ...[
+              const SizedBox(height: 12),
+              Text(_recordError!, textAlign: TextAlign.center),
+            ],
+          ],
         ],
       ),
     );
