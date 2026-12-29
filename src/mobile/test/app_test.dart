@@ -58,6 +58,8 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(find.text('Wi-Fi password'), findsOneWidget);
+    expect(find.text('SSH private key'), findsOneWidget);
 
     await openTab(tester, 'Live');
     expect(find.widgetWithText(AppBar, 'Live view'), findsOneWidget);

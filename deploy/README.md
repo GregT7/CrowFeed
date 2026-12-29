@@ -174,3 +174,46 @@ python3 test/11_pi_smoke.py
 ```
 
 The smoke test constructs the real button, servo bank, display, audio, camera, and mic, shows idle, grabs one camera frame and one mic chunk, and polls the button once. It does not move the servos or wait for a button press. Off-Pi both scripts skip and exit 0.
+
+## 11. Passworded Wi-Fi hotspot
+
+The Pi can host its own WPA2 network so the phone does not need another router. Pick an SSID and a password of 8 to 63 characters. Do not put the password on the command line, in git, or in logs.
+
+On the Pi, from the repo root:
+
+```bash
+# Password is read from the environment or a hidden prompt.
+export CROWFEED_WIFI_PASSWORD
+sudo -E python3 src/machine/network/setup_cli.py hotspot --ssid CrowFeed
+unset CROWFEED_WIFI_PASSWORD
+```
+
+The same settings can be sent while CrowFeed is running:
+
+- `GET /network/hotspot` — SSID, whether a password is set, and whether the hotspot is active. The password is not returned.
+- `POST /network/hotspot` — JSON `{"ssid":"...","password":"..."}`. The response matches GET.
+
+On a Windows bench the mock writes the request to `logs/hotspot.json` and reports status. It does not change the laptop Wi-Fi. `logs/` is gitignored.
+
+A real Pi still needs NetworkManager (`nmcli`) and permission to bring the hotspot up. Until that runs on the Pi, the phone cannot join CrowFeed's own network.
+
+## 12. Operator-only SSH
+
+Only the operator should SSH. Turn password login off and install the operator **public** key. Keep the matching private key on the phone, in Settings.
+
+On the Pi:
+
+```bash
+sudo python3 src/machine/network/setup_cli.py ssh --public-key "ssh-ed25519 AAAA... operator"
+```
+
+That writes `/etc/ssh/sshd_config.d/crowfeed.conf` with password login disabled, reloads sshd, and appends the public key to `~/.ssh/authorized_keys`. Confirm you can still SSH with the key before you close the current session.
+
+Machine endpoints, while CrowFeed is running:
+
+- `GET /network/ssh` — whether password login is off and how many authorized keys are present
+- `POST /network/ssh` — request operator-only SSH. A private key in the body is rejected.
+- `POST /network/ssh/authorized_key` — JSON `{"public_key":"ssh-ed25519 ..."}`. Private keys are rejected.
+
+On Windows the mock records the request under `logs/ssh_access.json` and does not change this PC's SSH service. Applying sshd config and `authorized_keys` still needs a real Pi.
+>>>>>>> crfd-18_wifi_ssh

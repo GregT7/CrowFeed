@@ -22,6 +22,8 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 13. `python test/13_recordings.py` — record start/stop, folder list, rename, fetch, preview, playback, and combined export
 14. `python test/13_sqlite_logs.py` — SQLite events, JSONL still written, `/logs` filters and stats
 15. `python test/13_health.py` — `GET /health` stays the live-view probe; `GET /health/parts` reports display, speaker, button, camera, mic, and servo.
+16. `python test/13_settings.py` — the machine reads and writes operator settings over HTTP
+17. `python test/13_wifi_ssh.py` — mock hotspot store and operator-only SSH status; responses never include the Wi-Fi password or a private key
 
 ## Full mock suite
 
@@ -29,7 +31,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 python test/run_all.py
 ```
 
-`run_all.py` executes tests 00-10 and 13 in order and stops at the first failure. It does not run the Pi smoke test or the Pi part checker.
+`run_all.py` executes tests 00-10 and the ticket tests in order and stops at the first failure. It does not run the Pi smoke test or the Pi part checker.
 
 Install Windows/dev dependencies first:
 

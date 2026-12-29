@@ -259,6 +259,7 @@ def create_app(
     audio=None,
     get_settings=None,
     put_settings=None,
+    mock=None,
 ) -> Flask:
     """Serve these cameras and mic. shutdown_app() closes them."""
     hub = LiveHub(camera, mic, cameras=cameras)
@@ -333,6 +334,9 @@ def create_app(
     app.config["CROWFEED_CAPTURE_STOP"] = capture_stop
     app.config["CROWFEED_SCREEN_THREAD"] = screen_thread
     app.config["CROWFEED_GRAB_SCREEN"] = grab_screen
+    from network.routes import register_network_routes
+
+    register_network_routes(app, mock=mock)
 
     @app.route("/")
     def index():

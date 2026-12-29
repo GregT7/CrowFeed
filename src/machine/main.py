@@ -226,6 +226,7 @@ class CrowFeedApp:
             audio=self.hardware.audio,
             get_settings=self.get_settings,
             put_settings=self.put_settings,
+            mock=self.mock,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))
