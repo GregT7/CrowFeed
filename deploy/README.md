@@ -199,7 +199,7 @@ A real Pi still needs NetworkManager (`nmcli`) and permission to bring the hotsp
 
 ## 12. Operator-only SSH
 
-Only the operator should SSH. Turn password login off and install the operator **public** key. Keep the matching private key on the phone, in Settings.
+Only the operator should SSH. Turn password login off and install the operator **public** key. Keep the matching private key on the phone, in Settings. Open SSH Terminal there to run commands on the Pi with that key.
 
 On the Pi:
 

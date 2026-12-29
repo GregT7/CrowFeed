@@ -10,6 +10,7 @@ import '../format.dart';
 import '../live_view/cameras.dart';
 import '../live_view/live_session.dart';
 import '../live_view/machine_address.dart';
+import '../terminal/terminal_screen.dart';
 import '../theme.dart';
 import 'machine_settings.dart';
 import 'operator_store.dart';
@@ -752,6 +753,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 onPressed: () => setState(() => _hideSshKey = !_hideSshKey),
               ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) =>
+                      TerminalScreen(privateKey: _sshKey.text),
+                ),
+              ),
+              icon: const Icon(Icons.terminal),
+              label: const Text('Open SSH Terminal'),
             ),
           ),
         ],
