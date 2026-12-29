@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -83,6 +84,26 @@ class LogQuery {
   }
 }
 
+/// One live snapshot of filtered events plus temperature and free memory.
+class LogSnapshot {
+  const LogSnapshot({required this.events, required this.stats});
+
+  final List<LogEvent> events;
+  final LogStats stats;
+
+  factory LogSnapshot.fromJson(Map<String, dynamic> json) {
+    final events = json['events'];
+    return LogSnapshot(
+      events: [
+        if (events is List)
+          for (final item in events)
+            if (item is Map) LogEvent.fromJson(Map<String, dynamic>.from(item)),
+      ],
+      stats: LogStats.fromJson(json),
+    );
+  }
+}
+
 /// Reads logs and stats from the machine Flask server.
 class LogsClient {
   LogsClient({HttpClient? http}) : _http = http ?? HttpClient();
@@ -108,6 +129,39 @@ class LogsClient {
     return LogStats.fromJson(payload);
   }
 
+  Future<LogSnapshot> fetchSnapshot(Uri machine, LogQuery query) async {
+    final stats = await fetchStats(machine);
+    final events = await fetchLogs(machine, query);
+    return LogSnapshot(events: events, stats: stats);
+  }
+
+  /// Live SSE snapshots from GET /logs/stream. Filters stay on the query string.
+  Stream<LogSnapshot> watchLogs(Uri machine, LogQuery query) async* {
+    final params = query.toQuery();
+    final uri = machine.replace(
+      path: '/logs/stream',
+      queryParameters: params.isEmpty ? null : params,
+    );
+    final request = await _http.getUrl(uri);
+    request.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
+    final response = await request.close().timeout(const Duration(seconds: 5));
+    if (response.statusCode != HttpStatus.ok) {
+      throw HttpException('/logs/stream returned ${response.statusCode}');
+    }
+    var pending = '';
+    await for (final chunk in response.transform(utf8.decoder)) {
+      pending += chunk.replaceAll('\r\n', '\n');
+      while (true) {
+        final split = pending.indexOf('\n\n');
+        if (split < 0) break;
+        final block = pending.substring(0, split);
+        pending = pending.substring(split + 2);
+        final snapshot = snapshotFromSse(block);
+        if (snapshot != null) yield snapshot;
+      }
+    }
+  }
+
   Future<Map<String, dynamic>> _getJson(Uri uri) async {
     final request = await _http.getUrl(uri);
     final response = await request.close().timeout(const Duration(seconds: 5));
@@ -123,4 +177,18 @@ class LogsClient {
   }
 
   void close() => _http.close(force: true);
+}
+
+/// Parses one SSE block from GET /logs/stream.
+LogSnapshot? snapshotFromSse(String block) {
+  final data = <String>[];
+  for (final line in block.split('\n')) {
+    if (line.startsWith('data:')) {
+      data.add(line.substring(5).trimLeft());
+    }
+  }
+  if (data.isEmpty) return null;
+  final decoded = jsonDecode(data.join('\n'));
+  if (decoded is! Map) return null;
+  return LogSnapshot.fromJson(Map<String, dynamic>.from(decoded));
 }
