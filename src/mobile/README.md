@@ -1,6 +1,6 @@
 # CrowFeed phone app
 
-A Flutter app for iPhone and Android. Live view shows the machine's cameras and plays its microphone after you enter the machine address. When the machine lists more than one camera, Live view lets you pick the main view. Recordings lists saved folders, starts and stops a recording, and can rename and sort them. Logs and Health talk to the machine. Settings currently shows dummy data. Live view also has a dummy picture. The app is later work, not part of the MVP.
+A Flutter app for iPhone and Android. Live view shows the machine's cameras and plays its microphone after you enter the machine address. When the machine lists more than one camera, Live view lets you pick the main view. While watching, Record starts the machine recorder and a second press stops it. Recordings lists saved folders, starts and stops a recording, and can rename and sort them. Logs and Health talk to the machine. Settings currently shows dummy data. Live view also has a dummy picture. The app is later work, not part of the MVP.
 
 Each screen has its own folder in `lib/`. `lib/app.dart` holds the theme and the bottom navigation bar.
 

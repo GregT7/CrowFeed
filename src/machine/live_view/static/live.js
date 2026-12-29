@@ -4,6 +4,7 @@
   const canvas = document.getElementById("video");
   const fallback = document.getElementById("video-fallback");
   const startBtn = document.getElementById("start");
+  const recordBtn = document.getElementById("record");
   const statusEl = document.getElementById("status");
   const livePill = document.getElementById("live-pill");
   const audioPill = document.getElementById("audio-pill");
@@ -13,6 +14,8 @@
   let audioCtx = null;
   let nextPlayTime = 0;
   let started = false;
+  let recording = false;
+  let recordBusy = false;
   let sampleRate = 16000;
   let latestVideoTs = 0;
   let latestAudioTs = 0;
@@ -25,6 +28,48 @@
   function setLive(on) {
     livePill.textContent = on ? "Live" : "Standby";
     livePill.classList.toggle("live", on);
+  }
+
+  function setRecording(on) {
+    recording = !!on;
+    recordBtn.textContent = recording ? "Stop recording" : "Record";
+    recordBtn.classList.toggle("recording", recording);
+    recordBtn.hidden = !started;
+  }
+
+  async function refreshRecording() {
+    try {
+      const response = await fetch("/recordings", { cache: "no-store" });
+      if (!response.ok) {
+        return;
+      }
+      const data = await response.json();
+      setRecording(data.recording);
+    } catch (_err) {
+      // The live view can keep watching if the recorder status is late.
+    }
+  }
+
+  async function toggleRecord() {
+    if (!started || recordBusy) {
+      return;
+    }
+    recordBusy = true;
+    recordBtn.disabled = true;
+    try {
+      const path = recording ? "/recordings/stop" : "/recordings/start";
+      const response = await fetch(path, { method: "POST", cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok || data.ok === false) {
+        setStatus(data.error || "Recording failed");
+      }
+      await refreshRecording();
+    } catch (_err) {
+      setStatus("Recording failed");
+    } finally {
+      recordBusy = false;
+      recordBtn.disabled = false;
+    }
   }
 
   function headerComplete(bytes) {
@@ -212,11 +257,11 @@
             sampleRate = Number(data.sample_rate) || sampleRate;
           }
           const drift = latestAudioTs && latestVideoTs ? latestAudioTs - latestVideoTs : 0;
-          setStatus(
-            framesDrawn
-              ? "Watching live  ·  sync " + Math.abs(drift).toFixed(2) + "s"
-              : "Connecting camera"
-          );
+          const watching = framesDrawn
+            ? "Watching live  ·  sync " + Math.abs(drift).toFixed(2) + "s"
+            : "Connecting camera";
+          setStatus(recording ? watching + "  ·  recording" : watching);
+          refreshRecording();
         }
       } catch (_err) {
         setStatus("Reconnecting");
@@ -245,6 +290,8 @@
     }
     nextPlayTime = audioCtx.currentTime + 0.12;
 
+    setRecording(false);
+    refreshRecording();
     pollSync();
     pumpVideo().catch(function () {
       setStatus("Camera stream ended");
@@ -258,10 +305,14 @@
       startBtn.disabled = false;
       startBtn.textContent = "Start live view";
       started = false;
+      recordBtn.hidden = true;
     }
   }
 
   startBtn.addEventListener("click", function () {
     startLive();
+  });
+  recordBtn.addEventListener("click", function () {
+    toggleRecord();
   });
 })();
