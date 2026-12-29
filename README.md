@@ -103,6 +103,14 @@ Pi hardware smoke (skips automatically off-Pi):
 python test/11_pi_smoke.py
 ```
 
+That smoke test opens every device together. It does not move the servo or wait for a button press. For bring-up, check one part at a time:
+
+```powershell
+python test/12_pi_parts.py
+```
+
+On this PC, dry-run that checker with `--mock --yes`.
+
 ## Phone app
 
 The app is later work, not part of the MVP. See `src/mobile/README.md` to run and test it.
