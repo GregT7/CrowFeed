@@ -13,6 +13,7 @@ from flask import Flask, Response, jsonify, render_template, request, send_file
 from config import REPO_ROOT
 from live_view.parts import check_parts
 from live_view.recorder import Recorder, RecordingError
+from live_view.speaker_mix import cue_record
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_RECORDINGS_DIR = REPO_ROOT / "recordings"
@@ -254,6 +255,8 @@ def create_app(
     log_path=None,
     store=None,
     hardware=None,
+    display=None,
+    audio=None,
 ) -> Flask:
     """Serve these cameras and mic. shutdown_app() closes them."""
     hub = LiveHub(camera, mic, cameras=cameras)
@@ -269,8 +272,50 @@ def create_app(
         width=int(getattr(source, "width", 640) or 640),
         height=int(getattr(source, "height", 480) or 480),
     )
+    recorder.capture_screen = callable(getattr(display, "snapshot_jpeg", None))
+    recorder.capture_speaker = callable(getattr(audio, "add_play_listener", None))
+    if recorder.capture_screen:
+        recorder.screen_width = int(getattr(display, "width", 1024) or 1024)
+        recorder.screen_height = int(getattr(display, "height", 600) or 600)
     hub.add_frame_listener(recorder.add_frame)
     hub.add_audio_listener(recorder.add_audio)
+
+    capture_stop = threading.Event()
+    screen_thread = None
+
+    def on_speaker_play(cue, path, timestamp) -> None:
+        if not recorder.recording():
+            return
+        try:
+            recorder.add_speaker_cue(cue_record(cue, path, timestamp))
+        except Exception:
+            pass
+
+    if recorder.capture_speaker:
+        audio.add_play_listener(on_speaker_play)
+
+    def grab_screen() -> None:
+        if not recorder.capture_screen or not recorder.recording():
+            return
+        try:
+            jpeg = display.snapshot_jpeg()
+        except Exception:
+            jpeg = b""
+        if jpeg:
+            recorder.add_screen_frame(jpeg, time.time())
+
+    def pump_screen() -> None:
+        interval = 1.0 / max(float(recorder.fps), 1.0)
+        while not capture_stop.is_set() and not hub.stopped():
+            started = time.time()
+            grab_screen()
+            remaining = interval - (time.time() - started)
+            if remaining > 0:
+                capture_stop.wait(remaining)
+
+    if recorder.capture_screen:
+        screen_thread = threading.Thread(target=pump_screen, name="crowfeed-screen", daemon=True)
+        screen_thread.start()
 
     app = Flask(
         __name__,
@@ -281,6 +326,11 @@ def create_app(
     app.config["CROWFEED_RECORDER"] = recorder
     app.config["CROWFEED_STORE"] = store
     app.config["CROWFEED_HARDWARE"] = hardware
+    app.config["CROWFEED_AUDIO"] = audio
+    app.config["CROWFEED_SPEAKER_TAP"] = on_speaker_play
+    app.config["CROWFEED_CAPTURE_STOP"] = capture_stop
+    app.config["CROWFEED_SCREEN_THREAD"] = screen_thread
+    app.config["CROWFEED_GRAB_SCREEN"] = grab_screen
 
     @app.route("/")
     def index():
@@ -416,6 +466,7 @@ def create_app(
             latest = hub.latest_jpeg()
             if latest:
                 recorder.add_frame(latest, time.time())
+            grab_screen()
             return jsonify(result)
         except RecordingError as exc:
             return _recording_error(exc)
@@ -563,6 +614,18 @@ def create_app(
 def shutdown_app(app: Flask) -> None:
     recorder = app.config.get("CROWFEED_RECORDER")
     hub = app.config.get("CROWFEED_HUB")
+    capture_stop = app.config.get("CROWFEED_CAPTURE_STOP")
+    screen_thread = app.config.get("CROWFEED_SCREEN_THREAD")
+    audio = app.config.get("CROWFEED_AUDIO")
+    speaker_tap = app.config.get("CROWFEED_SPEAKER_TAP")
+    if capture_stop is not None:
+        capture_stop.set()
+    if screen_thread is not None:
+        screen_thread.join(timeout=2.0)
+    if audio is not None and speaker_tap is not None:
+        remover = getattr(audio, "remove_play_listener", None)
+        if callable(remover):
+            remover(speaker_tap)
     if recorder is not None:
         if hub is not None:
             hub.remove_frame_listener(recorder.add_frame)

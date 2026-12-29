@@ -211,6 +211,8 @@ class CrowFeedApp:
             log_path=_log_path(self.config),
             store=self.store,
             hardware=self.hardware,
+            display=self.hardware.display,
+            audio=self.hardware.audio,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))

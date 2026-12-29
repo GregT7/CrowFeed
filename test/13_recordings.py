@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -11,8 +12,13 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import wave
 import zipfile
 from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+os.environ.setdefault("CROWFEED_HEADLESS", "1")
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
@@ -74,11 +80,15 @@ def main() -> int:
     server = None
     thread = None
     app = None
+    display = None
+    audio = None
 
     try:
         from werkzeug.serving import make_server
 
+        from mocks.audio import MockAudio
         from mocks.camera import MockCamera
+        from mocks.display import MockDisplay
         from mocks.mic import MockMic
         from live_view.server import create_app, shutdown_app
 
@@ -91,11 +101,20 @@ def main() -> int:
             port = free_port()
             camera = MockCamera(width=160, height=120, fps=10)
             mic = MockMic(sample_rate=16000, chunk_ms=40)
+            display = MockDisplay({"headless": True, "display_width": 320, "display_height": 240}, headless=True)
+            audio = MockAudio({"mute": False})
+            display.show_idle(
+                [["peanuts", "grapes", "mealworms"], ["blueberries", "peanuts", "grapes"], ["mealworms", "blueberries", "peanuts"]],
+                {"peanuts": 5, "blueberries": 5, "grapes": 5, "mealworms": 5},
+                False,
+            )
             app = create_app(
                 camera=camera,
                 mic=mic,
                 recordings_dir=recordings_dir,
                 log_path=log_path,
+                display=display,
+                audio=audio,
             )
             server = make_server("127.0.0.1", port, app, threaded=True)
             thread = threading.Thread(target=server.serve_forever, name="record-test", daemon=True)
@@ -139,6 +158,7 @@ def main() -> int:
 
             expect_http_error(base + "/recordings/start", "POST", None, 409, failures, "start while recording")
 
+            audio.play("start")
             time.sleep(0.6)
 
             with http_post(base + "/recordings/stop") as response:
@@ -183,6 +203,44 @@ def main() -> int:
             if not still_path.is_file() or still_path.read_bytes()[:2] != b"\xff\xd8":
                 failures.append("main still is not a JPEG")
 
+            speaker_path = session / "speaker.wav"
+            speaker_cues_path = session / "speaker.jsonl"
+            screen_path = session / "screen.avi"
+            screen_still_path = session / "screen.jpg"
+            if not speaker_path.is_file() or speaker_path.stat().st_size < 44:
+                failures.append("speaker.wav missing or empty")
+            else:
+                header = speaker_path.read_bytes()[:12]
+                if header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+                    failures.append(f"speaker.wav header {header!r}")
+                with wave.open(str(speaker_path), "rb") as handle:
+                    frames = handle.readframes(handle.getnframes())
+                    if handle.getframerate() <= 0 or handle.getnframes() <= 0:
+                        failures.append("speaker.wav has no timeline")
+                    if frames == b"\x00" * len(frames):
+                        failures.append("speaker.wav is silent after a cue")
+            if not speaker_cues_path.is_file():
+                failures.append("speaker.jsonl missing")
+            else:
+                cue_lines = [json.loads(line) for line in speaker_cues_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+                if not cue_lines or cue_lines[0].get("cue") != "start":
+                    failures.append(f"speaker.jsonl cues {cue_lines!r}")
+                elif "timestamp" not in cue_lines[0] or "offset" not in cue_lines[0]:
+                    failures.append(f"speaker.jsonl missing timestamps {cue_lines[0]!r}")
+            if not screen_path.is_file() or screen_path.stat().st_size < 16:
+                failures.append("screen.avi missing or empty")
+            else:
+                header = screen_path.read_bytes()[:12]
+                if header[:4] != b"RIFF" or header[8:12] != b"AVI ":
+                    failures.append(f"screen.avi header {header!r}")
+            if not screen_still_path.is_file() or screen_still_path.read_bytes()[:2] != b"\xff\xd8":
+                failures.append("screen.jpg is not a JPEG")
+            if meta.get("gaps"):
+                failures.append(f"gaps still listed: {meta.get('gaps')!r}")
+            for key in ("video_start", "audio_start", "speaker_start", "screen_start"):
+                if not meta.get(key):
+                    failures.append(f"recording.json missing {key}")
+
             with http_get(base + "/recordings") as response:
                 listing = read_json(response)
                 names = [item.get("name") for item in listing.get("folders") or []]
@@ -200,6 +258,11 @@ def main() -> int:
                 preview = response.read()
                 if preview[:2] != b"\xff\xd8":
                     failures.append("video preview was not a JPEG")
+
+            with http_get(base + f"/recordings/{folder}/files/screen.avi/preview") as response:
+                preview = response.read()
+                if preview[:2] != b"\xff\xd8":
+                    failures.append("screen preview was not a JPEG")
 
             expect_http_error(
                 base + f"/recordings/{folder}/files/mic.wav/preview",
@@ -386,6 +449,16 @@ def main() -> int:
                 shutdown_app(app)
             except Exception as exc:
                 failures.append(f"hub close failed: {exc}")
+        if display is not None:
+            try:
+                display.close()
+            except Exception:
+                pass
+        if audio is not None:
+            try:
+                audio.close()
+            except Exception:
+                pass
 
     if failures:
         print("FAIL")
