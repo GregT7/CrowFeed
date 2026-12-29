@@ -51,4 +51,61 @@ void main() {
     expect(logs, hasLength(1));
     expect(logs.first.eventType, 'round_lose');
   });
+
+  test('reads live snapshots from /logs/stream', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      if (request.uri.path != '/logs/stream') {
+        request.response.statusCode = 404;
+        await request.response.close();
+        return;
+      }
+      request.response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+      );
+      request.response.write(
+        'data: ${jsonEncode({
+          'ok': true,
+          'temperature_c': 40.0,
+          'free_memory_bytes': 1024,
+          'events': [
+            {
+              'timestamp': '2026-12-29T00:00:00+00:00',
+              'event_type': request.uri.queryParameters['event_type'] ?? 'session_start',
+              'foods_dispensed': [],
+            },
+          ],
+        })}\n\n',
+      );
+      await request.response.flush();
+      request.response.write(
+        'data: ${jsonEncode({
+          'ok': true,
+          'temperature_c': 44.0,
+          'free_memory_bytes': 512,
+          'events': [
+            {
+              'timestamp': '2026-12-29T00:01:00+00:00',
+              'event_type': 'round_win',
+              'foods_dispensed': ['peanuts'],
+            },
+          ],
+        })}\n\n',
+      );
+      await request.response.close();
+    });
+
+    final client = LogsClient();
+    addTearDown(client.close);
+    final machine = Uri.parse('http://127.0.0.1:${server.port}');
+    final snapshots = await client
+        .watchLogs(machine, const LogQuery(eventType: 'round_win'))
+        .toList();
+    expect(snapshots, hasLength(2));
+    expect(snapshots.first.stats.temperatureC, 40.0);
+    expect(snapshots.last.stats.temperatureC, 44.0);
+    expect(snapshots.last.events.single.eventType, 'round_win');
+  });
 }

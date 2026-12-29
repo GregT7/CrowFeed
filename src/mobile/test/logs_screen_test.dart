@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:crowfeed/logs/logs_client.dart';
 import 'package:crowfeed/logs/logs_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,37 +11,76 @@ class FakeLogsClient extends LogsClient {
   FakeLogsClient() : super();
 
   LogQuery? lastQuery;
+  final _live = StreamController<LogSnapshot>.broadcast();
+  List<LogEvent> events = [
+    LogEvent.fromJson({
+      'timestamp': '2026-12-29T00:00:00+00:00',
+      'event_type': 'round_win',
+      'foods_dispensed': ['peanuts'],
+      'extras': {'rolls_left': 9},
+    }),
+    LogEvent.fromJson({
+      'timestamp': '2026-12-29T00:01:00+00:00',
+      'event_type': 'round_lose',
+      'foods_dispensed': [],
+      'extras': {'rolls_left': 8},
+    }),
+  ];
+  LogStats stats = const LogStats(
+    temperatureC: 42.0,
+    freeMemoryBytes: 256 * 1024 * 1024,
+    timestamp: '2026-12-29T00:00:00+00:00',
+  );
 
-  @override
-  Future<List<LogEvent>> fetchLogs(Uri machine, LogQuery query) async {
-    lastQuery = query;
-    final events = [
-      LogEvent.fromJson({
-        'timestamp': '2026-12-29T00:00:00+00:00',
-        'event_type': 'round_win',
-        'foods_dispensed': ['peanuts'],
-        'extras': {'rolls_left': 9},
-      }),
-      LogEvent.fromJson({
-        'timestamp': '2026-12-29T00:01:00+00:00',
-        'event_type': 'round_lose',
-        'foods_dispensed': [],
-        'extras': {'rolls_left': 8},
-      }),
-    ];
+  List<LogEvent> _filtered(LogQuery query) {
     return [
       for (final event in events)
         if (query.eventType.isEmpty || event.eventType == query.eventType) event,
     ];
   }
 
+  LogSnapshot snapshotFor(LogQuery query) =>
+      LogSnapshot(events: _filtered(query), stats: stats);
+
+  void pushLive() {
+    if (!_live.isClosed) {
+      _live.add(snapshotFor(lastQuery ?? const LogQuery()));
+    }
+  }
+
   @override
-  Future<LogStats> fetchStats(Uri machine) async {
-    return const LogStats(
-      temperatureC: 42.0,
-      freeMemoryBytes: 256 * 1024 * 1024,
-      timestamp: '2026-12-29T00:00:00+00:00',
-    );
+  Future<List<LogEvent>> fetchLogs(Uri machine, LogQuery query) async {
+    lastQuery = query;
+    return _filtered(query);
+  }
+
+  @override
+  Future<LogStats> fetchStats(Uri machine) async => stats;
+
+  @override
+  Future<LogSnapshot> fetchSnapshot(Uri machine, LogQuery query) async {
+    lastQuery = query;
+    return snapshotFor(query);
+  }
+
+  @override
+  Stream<LogSnapshot> watchLogs(Uri machine, LogQuery query) {
+    lastQuery = query;
+    return Stream<LogSnapshot>.multi((listener) {
+      listener.add(snapshotFor(query));
+      final sub = _live.stream.listen(
+        (_) => listener.add(snapshotFor(query)),
+        onError: listener.addError,
+        onDone: listener.close,
+      );
+      listener.onCancel = sub.cancel;
+    });
+  }
+
+  @override
+  void close() {
+    _live.close();
+    super.close();
   }
 }
 
@@ -64,6 +105,12 @@ void main() {
     });
     expect(stats.temperatureLabel, '42.0 °C');
     expect(stats.memoryLabel, '1 MB free');
+    final snapshot = snapshotFromSse(
+      'data: {"ok":true,"temperature_c":41.0,"free_memory_bytes":2048,'
+      '"events":[{"timestamp":"t","event_type":"round_win","foods_dispensed":["peanuts"]}]}',
+    );
+    expect(snapshot?.stats.temperatureC, 41.0);
+    expect(snapshot?.events.single.eventType, 'round_win');
   });
 
   testWidgets('logs screen shows stats, filters, and events', (tester) async {
@@ -72,6 +119,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     final client = FakeLogsClient();
+    addTearDown(client.close);
     await tester.pumpWidget(
       MaterialApp(
         home: LogsScreen(
@@ -95,5 +143,47 @@ void main() {
     expect(client.lastQuery?.eventType, 'round_lose');
     expect(find.textContaining('round_lose'), findsWidgets);
     expect(find.textContaining('round_win ·'), findsNothing);
+  });
+
+  testWidgets('logs screen shows new live events and stats', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final client = FakeLogsClient();
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LogsScreen(
+          client: client,
+          loadAddress: () async => '10.0.0.5',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('dispense'), findsNothing);
+
+    client.events = [
+      LogEvent.fromJson({
+        'timestamp': '2026-12-29T00:02:00+00:00',
+        'event_type': 'dispense',
+        'foods_dispensed': ['grapes'],
+        'extras': {'rolls_left': 7},
+      }),
+      ...client.events,
+    ];
+    client.stats = const LogStats(
+      temperatureC: 43.5,
+      freeMemoryBytes: 128 * 1024 * 1024,
+      timestamp: '2026-12-29T00:02:00+00:00',
+    );
+    client.pushLive();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.textContaining('dispense'), findsWidgets);
+    expect(find.text('Temperature: 43.5 °C'), findsOneWidget);
+    expect(find.text('Memory: 128 MB free'), findsOneWidget);
+    expect(find.text('Apply filters'), findsOneWidget);
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../live_view/live_session.dart';
@@ -6,10 +8,16 @@ import 'logs_client.dart';
 
 /// Story US-L12 in `spec/stories.md`.
 class LogsScreen extends StatefulWidget {
-  const LogsScreen({super.key, this.client, this.loadAddress});
+  const LogsScreen({
+    super.key,
+    this.client,
+    this.loadAddress,
+    this.pollInterval = const Duration(seconds: 1),
+  });
 
   final LogsClient? client;
   final Future<String> Function()? loadAddress;
+  final Duration pollInterval;
 
   @override
   State<LogsScreen> createState() => _LogsScreenState();
@@ -18,6 +26,7 @@ class LogsScreen extends StatefulWidget {
 class _LogsScreenState extends State<LogsScreen> {
   static const _eventTypes = <String>[
     '',
+    'session_start',
     'round_win',
     'round_lose',
     'dispense',
@@ -37,6 +46,9 @@ class _LogsScreenState extends State<LogsScreen> {
   LogStats? _stats;
   String? _error;
   bool _loading = false;
+  StreamSubscription<LogSnapshot>? _live;
+  Timer? _poll;
+  int _watchId = 0;
 
   @override
   void initState() {
@@ -48,12 +60,20 @@ class _LogsScreenState extends State<LogsScreen> {
 
   @override
   void dispose() {
+    _stopLive();
     _text.dispose();
     _since.dispose();
     _limit.dispose();
     if (_ownsClient) _client.close();
     super.dispose();
   }
+
+  LogQuery get _query => LogQuery(
+    eventType: _eventType,
+    text: _text.text,
+    since: _since.text,
+    limit: _limit.text,
+  );
 
   Future<void> _reload() async {
     setState(() {
@@ -64,6 +84,7 @@ class _LogsScreenState extends State<LogsScreen> {
     final machine = machineUri(saved);
     if (!mounted) return;
     if (machine == null) {
+      _stopLive();
       setState(() {
         _address = saved;
         _events = const [];
@@ -74,21 +95,15 @@ class _LogsScreenState extends State<LogsScreen> {
       return;
     }
     try {
-      final query = LogQuery(
-        eventType: _eventType,
-        text: _text.text,
-        since: _since.text,
-        limit: _limit.text,
-      );
-      final stats = await _client.fetchStats(machine);
-      final events = await _client.fetchLogs(machine, query);
+      final snapshot = await _client.fetchSnapshot(machine, _query);
       if (!mounted) return;
       setState(() {
         _address = saved;
-        _stats = stats;
-        _events = events;
+        _stats = snapshot.stats;
+        _events = snapshot.events;
         _loading = false;
       });
+      _startLive(machine);
     } on Exception {
       if (!mounted) return;
       setState(() {
@@ -96,7 +111,71 @@ class _LogsScreenState extends State<LogsScreen> {
         _loading = false;
         _error = "Can't reach the machine at $saved.";
       });
+      _startPoll();
     }
+  }
+
+  Future<void> _refreshQuiet() async {
+    final machine = machineUri(_address);
+    if (machine == null) return;
+    try {
+      final snapshot = await _client.fetchSnapshot(machine, _query);
+      if (!mounted) return;
+      setState(() {
+        _stats = snapshot.stats;
+        _events = snapshot.events;
+        _error = null;
+      });
+    } on Exception {
+      if (!mounted) return;
+      setState(() {
+        _error = "Can't reach the machine at $_address.";
+      });
+    }
+  }
+
+  void _startLive(Uri machine) {
+    _stopLive();
+    final id = ++_watchId;
+    _live = _client.watchLogs(machine, _query).listen(
+      (snapshot) {
+        if (!mounted || id != _watchId) return;
+        setState(() {
+          _stats = snapshot.stats;
+          _events = snapshot.events;
+          _error = null;
+          _loading = false;
+        });
+      },
+      onError: (_) {
+        if (!mounted || id != _watchId) return;
+        _startPoll();
+      },
+      onDone: () {
+        if (!mounted || id != _watchId) return;
+        _startPoll();
+      },
+    );
+  }
+
+  void _startPoll() {
+    _live?.cancel();
+    _live = null;
+    _poll?.cancel();
+    final id = ++_watchId;
+    _poll = Timer.periodic(widget.pollInterval, (_) {
+      if (!mounted || id != _watchId) return;
+      _refreshQuiet();
+    });
+    _refreshQuiet();
+  }
+
+  void _stopLive() {
+    _watchId += 1;
+    _live?.cancel();
+    _live = null;
+    _poll?.cancel();
+    _poll = null;
   }
 
   @override

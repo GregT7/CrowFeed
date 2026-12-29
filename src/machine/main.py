@@ -209,6 +209,11 @@ class CrowFeedApp:
         self._started = True
         with self._lock:
             self.controller.start_session()
+            if self.log is not None:
+                self.log.write(
+                    "session_start",
+                    extra={"mock": self.mock, "rolls_left": self.controller.rolls_left},
+                )
 
     def _start_flask(self) -> None:
         from werkzeug.serving import make_server

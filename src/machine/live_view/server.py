@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import struct
 import threading
 import time
@@ -319,6 +320,7 @@ def create_app(
     if recorder.capture_screen:
         screen_thread = threading.Thread(target=pump_screen, name="crowfeed-screen", daemon=True)
         screen_thread.start()
+    log_stop = threading.Event()
 
     app = Flask(
         __name__,
@@ -334,6 +336,7 @@ def create_app(
     app.config["CROWFEED_CAPTURE_STOP"] = capture_stop
     app.config["CROWFEED_SCREEN_THREAD"] = screen_thread
     app.config["CROWFEED_GRAB_SCREEN"] = grab_screen
+    app.config["CROWFEED_LOG_STOP"] = log_stop
     from network.routes import register_network_routes
 
     register_network_routes(app, mock=mock)
@@ -411,9 +414,7 @@ def create_app(
             headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"},
         )
 
-    @app.route("/logs")
-    def logs():
-        store = app.config.get("CROWFEED_STORE")
+    def _parse_log_query():
         event_type = (request.args.get("event_type") or request.args.get("type") or "").strip() or None
         text = (request.args.get("text") or request.args.get("q") or "").strip() or None
         since = (request.args.get("since") or "").strip() or None
@@ -423,7 +424,20 @@ def create_app(
             try:
                 limit = int(limit_raw)
             except ValueError:
-                return jsonify({"ok": False, "error": "limit must be an integer"}), 400
+                return None, (jsonify({"ok": False, "error": "limit must be an integer"}), 400)
+        return (event_type, text, since, limit), None
+
+    def _current_stats():
+        store = app.config.get("CROWFEED_STORE")
+        sample = store.latest_stats() if store is not None else None
+        if sample is None:
+            from store.stats import read_stats
+
+            sample = read_stats()
+        return sample
+
+    def _log_snapshot(event_type, text, since, limit):
+        store = app.config.get("CROWFEED_STORE")
         events = []
         if store is not None:
             events = store.query_events(
@@ -432,16 +446,27 @@ def create_app(
                 since=since,
                 limit=limit,
             )
-        return jsonify({"ok": True, "events": events})
+        sample = _current_stats()
+        return {
+            "ok": True,
+            "events": events,
+            "timestamp": sample.get("timestamp"),
+            "temperature_c": sample.get("temperature_c"),
+            "free_memory_bytes": sample.get("free_memory_bytes"),
+        }
+
+    @app.route("/logs")
+    def logs():
+        parsed, error = _parse_log_query()
+        if error is not None:
+            return error
+        event_type, text, since, limit = parsed
+        snapshot = _log_snapshot(event_type, text, since, limit)
+        return jsonify({"ok": True, "events": snapshot["events"]})
 
     @app.route("/logs/stats")
     def logs_stats():
-        store = app.config.get("CROWFEED_STORE")
-        sample = store.latest_stats() if store is not None else None
-        if sample is None:
-            from store.stats import read_stats
-
-            sample = read_stats()
+        sample = _current_stats()
         return jsonify(
             {
                 "ok": True,
@@ -449,6 +474,32 @@ def create_app(
                 "temperature_c": sample.get("temperature_c"),
                 "free_memory_bytes": sample.get("free_memory_bytes"),
             }
+        )
+
+    @app.route("/logs/stream")
+    def logs_stream():
+        parsed, error = _parse_log_query()
+        if error is not None:
+            return error
+        event_type, text, since, limit = parsed
+
+        def generate():
+            last = None
+            while not log_stop.is_set() and not hub.stopped():
+                payload = _log_snapshot(event_type, text, since, limit)
+                encoded = json.dumps(payload, separators=(",", ":"), default=str)
+                if encoded != last:
+                    yield f"data: {encoded}\n\n"
+                    last = encoded
+                log_stop.wait(0.4)
+
+        return Response(
+            generate(),
+            mimetype="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     @app.route("/audio")
@@ -636,6 +687,9 @@ def create_app(
 
 def shutdown_app(app: Flask) -> None:
     recorder = app.config.get("CROWFEED_RECORDER")
+    stop = app.config.get("CROWFEED_LOG_STOP")
+    if stop is not None:
+        stop.set()
     hub = app.config.get("CROWFEED_HUB")
     capture_stop = app.config.get("CROWFEED_CAPTURE_STOP")
     screen_thread = app.config.get("CROWFEED_SCREEN_THREAD")
