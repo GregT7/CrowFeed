@@ -1,0 +1,8 @@
+# Raspberry Pi hardware extras. Install after requirements.txt.
+# Prefer apt packages on Raspberry Pi OS when they exist:
+#   sudo apt install python3-gpiozero python3-picamera2
+gpiozero
+picamera2
+sounddevice
+# Optional USB-mic fallback if sounddevice cannot open the NewTH mic:
+# pyaudio

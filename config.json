@@ -1,0 +1,22 @@
+{
+  "win_rate": 75,
+  "total_reward_cutoff": 40,
+  "roll_limit": 10,
+  "starting_stock": 10,
+  "foods": ["peanuts", "blueberries", "grapes", "mealworms"],
+  "button_gpio": 17,
+  "servo_gpio": 12,
+  "display_width": 1024,
+  "display_height": 600,
+  "flask_host": "0.0.0.0",
+  "flask_port": 5000,
+  "log_path": "logs/events.jsonl",
+  "spin_ms": 7000,
+  "column_stop_gap_ms": 2000,
+  "result_pause_ms": 2000,
+  "win_highlight_ms": 6000,
+  "win_popup_ms": 10000,
+  "mute": false,
+  "debounce_ms": 50,
+  "backend": "auto"
+}

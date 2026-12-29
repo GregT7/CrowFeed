@@ -1,0 +1,391 @@
+"""Hardware-agnostic round controller for the CrowFeed slot."""
+
+from __future__ import annotations
+
+import random
+import time
+from typing import Optional
+
+from slot_game import timeline
+from slot_game.reels import spin_tick_times
+from slot_game.slot import detect_wins, force_grid, generate_grid, is_payable
+from slot_game.stock import Stock
+from slot_game.timeline import MAX_ROLL_COINS
+
+
+class _NullDisplay:
+    def show_idle(self, grid, stock, stopped) -> None:
+        return None
+
+    def show_spin(self, frame_state) -> None:
+        return None
+
+    def show_win(self, grid, winning_lines) -> None:
+        return None
+
+    def show_win_popup(self, grid, winning_lines) -> None:
+        return None
+
+    def show_lose(self, grid) -> None:
+        return None
+
+    def show_out_of_food(self, emphasize) -> None:
+        return None
+
+    def set_rolls(self, left, total) -> None:
+        return None
+
+    def show_rolls(self, counted) -> None:
+        return None
+
+    def show_start(self, progress, grid, stock) -> None:
+        return None
+
+    def show_end(self, progress) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+class _NullAudio:
+    def play(self, cue) -> None:
+        return None
+
+    def play_ticks(self, times) -> None:
+        return None
+
+    def stop(self, cue=None) -> None:
+        return None
+
+
+class _NullLog:
+    def write(self, event_type, **kwargs):
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+class RoundController:
+    """Runs a session of rolls, from the start animation to the end one.
+
+    The button only works in "idle" and "stopped". Every other state is busy.
+    """
+
+    STATES = ("starting", "counting", "idle", "spinning", "win", "lose", "ending", "stopped")
+
+    def __init__(
+        self,
+        config: dict,
+        stock: Optional[Stock] = None,
+        display=None,
+        audio=None,
+        button=None,
+        servo=None,
+        log=None,
+        rng: Optional[random.Random] = None,
+    ):
+        self.config = config
+        self.stock = stock or Stock(
+            starting_stock=int(config.get("starting_stock", 10)),
+            cutoff=int(config.get("total_reward_cutoff", 40)),
+            foods=config.get("foods"),
+        )
+        self.display = display or _NullDisplay()
+        self.audio = audio or _NullAudio()
+        self.button = button
+        self.servo = servo
+        self.log = log or _NullLog()
+        self.rng = rng if rng is not None else random.Random()
+        self.win_rate = float(config.get("win_rate", 75))
+        self.spin_ms = int(config.get("spin_ms", 1800))
+        self.column_stop_gap_ms = int(config.get("column_stop_gap_ms", 400))
+        if "result_hold_ms" in config:
+            self.result_hold_ms = int(config.get("result_hold_ms") or 0)
+        else:
+            # Bench tests set spin_ms=0 and should stay fast. Live runs hold
+            # the lose screen long enough for a crow to see the result.
+            self.result_hold_ms = 0 if self.spin_ms <= 0 else 6000
+        # Beats of a win: reels stop, pause, highlight the line, then the popup.
+        live = self.spin_ms > 0
+        self.result_pause_ms = int(config.get("result_pause_ms", 2000)) if live else 0
+        self.win_highlight_ms = int(config.get("win_highlight_ms", 6000)) if live else 0
+        self.win_popup_ms = int(config.get("win_popup_ms", 10000)) if live else 0
+        self.drop_gap_ms = int(config.get("drop_gap_ms", 2000)) if live else 0
+        self.start_ms = int(config.get("start_ms", timeline.START_S * 1000)) if live else 0
+        self.end_ms = int(config.get("end_ms", timeline.END_S * 1000)) if live else 0
+        self.roll_count_step_ms = int(config.get("roll_count_step_ms", timeline.COUNT_STEP_S * 1000)) if live else 0
+        self.roll_count_hold_ms = int(config.get("roll_count_hold_ms", timeline.COUNT_HOLD_S * 1000)) if live else 0
+        self.roll_limit = max(0, int(config.get("roll_limit", 10)))
+        self.rolls_left = self.roll_limit
+        # Called while a round waits. The app uses it to keep handling window
+        # events, or Windows freezes the slot window 5 seconds into a round.
+        self.on_wait = None
+        self._forced_grid = None
+        resting_stock = None if self.stock.is_stopped() else self.stock.remaining()
+        self.grid = generate_grid(0, rng=self.rng, stock=resting_stock)
+        self.last_winning_lines: list[dict] = []
+        self.last_foods_dispensed: list[str] = []
+        self.rounds_played = 0
+        self.state = "stopped" if self.is_stopped() else "idle"
+        self.display.set_rolls(self.rolls_left, self.roll_limit)
+        if not self.start_ms:
+            self._show_resting()  # Otherwise start_session() draws first.
+
+    def is_stopped(self) -> bool:
+        return self.rolls_left <= 0 or self.stock.is_stopped()
+
+    def start_session(self) -> None:
+        """Boot: start animation and sound, then count out the rolls."""
+        if not self.is_stopped():
+            self.state = "starting"
+            self.audio.play("start")
+            stock = self.stock.remaining()
+            self._animate(lambda progress: self.display.show_start(progress, self.grid, stock), self.start_ms)
+            self._count_rolls()
+        self._show_resting()
+
+    def force_next_grid(self, grid) -> None:
+        """Bench helper: the next round settles on this 3x3 grid, if stock can pay it."""
+        self._forced_grid = force_grid(grid)
+
+    def tick(self) -> None:
+        """Poll the button once and handle a press if one is waiting."""
+        if self.button is None:
+            return
+        if self.button.poll_press():
+            self.on_press()
+
+    def on_press(self) -> None:
+        if self.state not in ("idle", "stopped"):
+            self._busy_press()
+            return
+        if self.state == "stopped" or self.is_stopped():
+            self._stopped_press()
+            return
+        self._run_round()
+
+    def close(self) -> None:
+        for backend in (self.display, self.audio, self.button, self.servo, self.log):
+            closer = getattr(backend, "close", None)
+            if callable(closer):
+                closer()
+
+    def _show_resting(self) -> None:
+        self.state = "stopped" if self.is_stopped() else "idle"
+        if self._out_of_rolls_only():
+            self.display.show_end(1.0)
+            return
+        stopped = self.stock.is_stopped()
+        self.display.show_idle(self.grid, self.stock.remaining(), stopped)
+        if stopped:
+            self.display.show_out_of_food(False)
+
+    def _out_of_rolls_only(self) -> bool:
+        """The rolls ran out but there is still food, so don't claim it is empty."""
+        return self.rolls_left <= 0 and not self.stock.is_stopped()
+
+    def _count_rolls(self) -> None:
+        """Count out the rolls left, one coin and one sound each, before unlocking."""
+        self.state = "counting"
+        first = 1 if self.roll_limit <= MAX_ROLL_COINS else self.rolls_left
+        for counted in range(first, self.rolls_left + 1):
+            self.display.show_rolls(counted)
+            self.audio.play("count")
+            self._wait_and_poll(self.roll_count_step_ms)
+        self._wait_and_poll(self.roll_count_hold_ms)
+
+    def _end_session(self) -> None:
+        self.state = "ending"
+        self.audio.play("end")
+        self._animate(self.display.show_end, self.end_ms)
+
+    def _animate(self, show, duration_ms: int) -> None:
+        """Call show(progress) at up to 60 fps, with progress running from 0 to 1."""
+        start = next_frame = time.perf_counter()
+        elapsed_ms = 0.0
+        while elapsed_ms < duration_ms:
+            show(elapsed_ms / duration_ms)
+            if self.on_wait is not None:
+                self.on_wait()
+            self._poll_locked_presses()
+            next_frame = max(next_frame + 1.0 / 60.0, time.perf_counter())
+            time.sleep(max(0.001, next_frame - time.perf_counter()))
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+        show(1.0)
+
+    def _busy_press(self) -> None:
+        if self.state != "counting":  # Nothing may sound over the roll count.
+            self.audio.play("busy")
+        self._log(
+            "locked_press",
+            locked_press=True,
+            grid=self.grid,
+            winning_lines=self.last_winning_lines,
+            foods_dispensed=self.last_foods_dispensed,
+        )
+
+    def _stopped_press(self) -> None:
+        self.state = "stopped"
+        if self._out_of_rolls_only():
+            self.display.show_end(1.0)
+        else:
+            self.display.show_out_of_food(True)
+        self.audio.play("out_of_food")
+        self._log(
+            "stopped_press",
+            stopped_press=True,
+            grid=self.grid,
+            winning_lines=[],
+            foods_dispensed=[],
+        )
+
+    def _run_round(self) -> None:
+        self.rounds_played += 1
+        self.rolls_left -= 1
+        self.display.set_rolls(self.rolls_left, self.roll_limit)
+        self.last_winning_lines = []
+        self.last_foods_dispensed = []
+        stock = self.stock.remaining()
+        forced, self._forced_grid = self._forced_grid, None
+        if forced is not None and is_payable(forced, stock):
+            self.grid = forced
+        else:
+            self.grid = generate_grid(
+                self.win_rate, rng=self.rng, foods=self.stock.foods, stock=stock
+            )
+        self.state = "spinning"
+        self._spin_columns()
+
+        wins = detect_wins(self.grid)
+        self.last_winning_lines = wins
+        if wins:
+            self._handle_win(wins)
+        else:
+            self._handle_lose()
+        self._hold_result()
+        if self.is_stopped():
+            self._end_session()
+        else:
+            self._count_rolls()
+        self._show_resting()
+
+    def _spin_columns(self) -> None:
+        spinning = [True, True, True]
+        gap_ms = max(0, self.column_stop_gap_ms)
+        # The display and ticks need every stop time up front so each reel can
+        # slow down and land exactly when its stop sound plays.
+        stop_times_ms = [self.spin_ms + col * gap_ms for col in range(3)]
+        self.audio.play_ticks(spin_tick_times(stop_times_ms))
+        self.display.show_spin(
+            {
+                "grid": self.grid,
+                "spinning_columns": list(spinning),
+                "settled": False,
+                "stop_times_ms": stop_times_ms,
+                "foods": self.stock.available(),
+            }
+        )
+        self._wait_and_poll(self.spin_ms)
+        for col in range(3):
+            spinning[col] = False
+            if col == 2:
+                self.audio.stop("spin")
+            self.audio.play("column_stop")
+            self.display.show_spin(
+                {
+                    "grid": self.grid,
+                    "spinning_columns": list(spinning),
+                    "settled": col == 2,
+                }
+            )
+            settle_ms = gap_ms if col < 2 else self.result_pause_ms
+            if settle_ms:
+                self._wait_and_poll(settle_ms)
+            else:
+                self._poll_locked_presses()
+
+    def _handle_win(self, wins: list[dict]) -> None:
+        self.state = "win"
+        self.display.show_win(self.grid, wins)
+        for _line in wins:
+            self.audio.play("win")
+            self._wait_and_poll(self.win_highlight_ms // len(wins))
+        self.display.show_win_popup(self.grid, wins)
+        for line in wins:
+            food = line["food"]
+            success = True
+            if self.servo is not None:
+                success = bool(self.servo.dispense(food))
+            if success:
+                self.audio.play("drop")
+                self.stock.apply_dispense(food)
+                self.last_foods_dispensed.append(food)
+                self._log(
+                    "dispense",
+                    grid=self.grid,
+                    winning_lines=wins,
+                    foods_dispensed=list(self.last_foods_dispensed),
+                )
+            # Several foods drop one at a time, so each one is seen and heard.
+            self._wait_and_poll(self.drop_gap_ms if line is not wins[-1] else 0)
+        self._log(
+            "round_win",
+            grid=self.grid,
+            winning_lines=wins,
+            foods_dispensed=list(self.last_foods_dispensed),
+        )
+
+    def _handle_lose(self) -> None:
+        self.state = "lose"
+        self.display.show_lose(self.grid)
+        self.audio.play("lose")
+        self._poll_locked_presses()
+        self._log(
+            "round_lose",
+            grid=self.grid,
+            winning_lines=[],
+            foods_dispensed=[],
+        )
+
+    def _hold_result(self) -> None:
+        hold_ms = self.win_popup_ms if self.state == "win" else self.result_hold_ms
+        if hold_ms > 0:
+            self._wait_and_poll(hold_ms)
+
+    def _wait_and_poll(self, duration_ms: int) -> None:
+        deadline = time.monotonic() + max(0, duration_ms) / 1000.0
+        while True:
+            if self.on_wait is not None:
+                self.on_wait()
+            self._poll_locked_presses()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.01, remaining))
+        self._poll_locked_presses()
+
+    def _poll_locked_presses(self) -> None:
+        if self.button is None:
+            return
+        while self.button.poll_press():
+            if self.state not in ("idle", "stopped"):
+                self._busy_press()
+            elif self.is_stopped():
+                self._stopped_press()
+
+    def _log(self, event_type: str, **fields) -> None:
+        payload = {
+            "grid": fields.get("grid", self.grid),
+            "winning_lines": fields.get("winning_lines", self.last_winning_lines),
+            "foods_dispensed": fields.get(
+                "foods_dispensed", self.last_foods_dispensed
+            ),
+            "remaining_stock": self.stock.remaining(),
+            "total_rewards": self.stock.total_rewards,
+            "locked_press": fields.get("locked_press", False),
+            "stopped_press": fields.get("stopped_press", False),
+            "extra": {"rolls_left": self.rolls_left},
+        }
+        self.log.write(event_type, **payload)

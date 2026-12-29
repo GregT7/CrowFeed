@@ -1,0 +1,54 @@
+"""Run CrowFeed tests 00-10 in order and stop at the first failure."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TEST_DIR = Path(__file__).resolve().parent
+
+TESTS = [
+    "00_structure.py",
+    "01_config.py",
+    "02_slot_engine.py",
+    "03_stock.py",
+    "04_round.py",
+    "05_event_log.py",
+    "06_display.py",
+    "07_audio.py",
+    "08_button_servo.py",
+    "09_flask.py",
+    "10_full_mock_session.py",
+]
+
+
+def main() -> int:
+    env = os.environ.copy()
+    env.setdefault("SDL_VIDEODRIVER", "dummy")
+    env.setdefault("SDL_AUDIODRIVER", "dummy")
+    env.setdefault("CROWFEED_HEADLESS", "1")
+    env.setdefault("PYTHONUNBUFFERED", "1")
+
+    for name in TESTS:
+        path = TEST_DIR / name
+        print(f"=== {name} ===", flush=True)
+        if not path.is_file():
+            print(f"FAIL: missing {path}")
+            return 1
+        completed = subprocess.run(
+            [sys.executable, str(path)],
+            cwd=str(ROOT),
+            env=env,
+        )
+        if completed.returncode != 0:
+            print(f"STOP: {name} failed with exit {completed.returncode}")
+            return completed.returncode or 1
+    print("ALL PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

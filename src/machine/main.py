@@ -1,0 +1,294 @@
+"""Starts CrowFeed: the slot machine, plus the live view web page."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import signal
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+from config import DEFAULT_CONFIG_PATH, REPO_ROOT, load_config
+from hardware import create_hardware, wants_mocks
+from live_view.server import create_app, shutdown_app
+from slot_game.log import EventLog
+from slot_game.round import RoundController
+from slot_game.slot import FOODS, force_grid
+from slot_game.stock import Stock
+
+
+def parse_force_grid(text: str):
+    """Parse a 3x3 bench grid from JSON or nine comma-separated foods."""
+    raw = (text or "").strip()
+    if not raw:
+        raise ValueError("empty --force-grid value")
+    if raw.startswith("["):
+        data = json.loads(raw)
+        return force_grid(data)
+    parts = [item.strip() for item in raw.replace(";", ",").split(",") if item.strip()]
+    if len(parts) != 9:
+        raise ValueError(
+            "--force-grid needs JSON 3x3 or nine comma-separated foods, "
+            f"got {len(parts)} values"
+        )
+    grid = [parts[0:3], parts[3:6], parts[6:9]]
+    return force_grid(grid)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="CrowFeed MVP slot machine and Flask live view.",
+    )
+    parser.add_argument(
+        "--mock",
+        action="store_true",
+        help="Use the mock devices in test/mocks instead of Pi hardware.",
+    )
+    parser.add_argument(
+        "--force-grid",
+        metavar="GRID",
+        help=(
+            "Bench helper: force every settled 3x3 result. "
+            "JSON rows or nine comma-separated foods."
+        ),
+    )
+    parser.add_argument(
+        "--win-rate",
+        type=float,
+        metavar="N",
+        help="Override config win_rate (0-100) for this run.",
+    )
+    parser.add_argument(
+        "--cutoff",
+        type=int,
+        metavar="N",
+        help="Override config total_reward_cutoff for this run.",
+    )
+    parser.add_argument(
+        "--rolls",
+        type=int,
+        metavar="N",
+        help="Override config roll_limit for this run.",
+    )
+    parser.add_argument(
+        "--config",
+        default=str(DEFAULT_CONFIG_PATH),
+        help="Path to config.json.",
+    )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Render the mock display offscreen.",
+    )
+    parser.add_argument(
+        "--mute",
+        action="store_true",
+        help="Start with game sounds off. In the mock window, M toggles them.",
+    )
+    parser.add_argument(
+        "--no-flask",
+        action="store_true",
+        help="Run the slot app without the Flask live view.",
+    )
+    return parser
+
+
+def apply_cli_overrides(config: dict, args: argparse.Namespace) -> dict:
+    cfg = dict(config)
+    if args.win_rate is not None:
+        cfg["win_rate"] = float(args.win_rate)
+    if args.cutoff is not None:
+        cfg["total_reward_cutoff"] = int(args.cutoff)
+    if args.rolls is not None:
+        cfg["roll_limit"] = int(args.rolls)
+    if args.mock:
+        cfg["backend"] = "mock"
+    if args.headless:
+        cfg["headless"] = True
+    if args.mute:
+        cfg["mute"] = True
+    return cfg
+
+
+def _log_path(config: dict) -> Path:
+    raw = Path(str(config.get("log_path", "logs/events.jsonl")))
+    if raw.is_absolute():
+        return raw
+    return REPO_ROOT / raw
+
+
+class CrowFeedApp:
+    """Owns the devices, the round controller, and the optional live view server."""
+
+    def __init__(
+        self,
+        config: dict,
+        mock: bool,
+        force_grid_value=None,
+        enable_flask: bool = True,
+        headless: Optional[bool] = None,
+    ):
+        self.config = dict(config)
+        self.mock = bool(mock)
+        self.force_grid_value = force_grid_value
+        self.enable_flask = bool(enable_flask)
+        if headless is not None:
+            self.config["headless"] = bool(headless)
+        self.hardware = None
+        self.controller = None
+        self.log = None
+        self.flask_app = None
+        self._http_server = None
+        self._http_thread = None
+        self._stop = threading.Event()
+        self._started = False
+
+    def start(self) -> None:
+        if self._started:
+            return
+        self.hardware = create_hardware(self.config, mock=self.mock)
+        stock = Stock(
+            starting_stock=int(self.config.get("starting_stock", 10)),
+            cutoff=int(self.config.get("total_reward_cutoff", 40)),
+            foods=self.config.get("foods") or FOODS,
+        )
+        self.log = EventLog(_log_path(self.config))
+        self.controller = RoundController(
+            self.config,
+            stock=stock,
+            display=self.hardware.display,
+            audio=self.hardware.audio,
+            button=self.hardware.button,
+            servo=self.hardware.servo,
+            log=self.log,
+        )
+        self.controller.on_wait = self._poll_keys
+        if self.force_grid_value is not None:
+            self.controller.force_next_grid(self.force_grid_value)
+        if self.enable_flask:
+            self._start_flask()
+        self._started = True
+        self.controller.start_session()
+
+    def _start_flask(self) -> None:
+        from werkzeug.serving import make_server
+
+        self.flask_app = create_app(
+            camera=self.hardware.camera,
+            mic=self.hardware.mic,
+        )
+        host = str(self.config.get("flask_host", "0.0.0.0"))
+        port = int(self.config.get("flask_port", 5000))
+        self._http_server = make_server(host, port, self.flask_app, threaded=True)
+        self._http_thread = threading.Thread(
+            target=self._http_server.serve_forever,
+            name="crowfeed-flask",
+            daemon=True,
+        )
+        self._http_thread.start()
+        print(f"CrowFeed live view: http://127.0.0.1:{port}/", flush=True)
+
+    def request_stop(self, *_args) -> None:
+        self._stop.set()
+
+    def poll_inputs(self) -> None:
+        self._poll_keys()
+        if self.controller is None:
+            return
+        if self.force_grid_value is not None and self.controller.state in ("idle", "stopped"):
+            self.controller.force_next_grid(self.force_grid_value)
+        self.controller.tick()
+
+    def _poll_keys(self) -> None:
+        if self.hardware.keys is not None and self.hardware.keys.poll():
+            self.request_stop()
+
+    def run_forever(self) -> None:
+        self.start()
+        mode = "mock" if self.mock else "pi"
+        print(
+            f"CrowFeed running ({mode}). "
+            + (self.hardware.keys.HELP if self.hardware.keys else "Waiting for the arcade button."),
+            flush=True,
+        )
+        if self.hardware.audio.muted:
+            print("Sound off.", flush=True)
+        try:
+            while not self._stop.is_set():
+                self.poll_inputs()
+                time.sleep(0.01)
+        except KeyboardInterrupt:
+            self.request_stop()
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._http_server is not None:
+            try:
+                self._http_server.shutdown()
+            except Exception:
+                pass
+            self._http_server = None
+        if self._http_thread is not None:
+            self._http_thread.join(timeout=3.0)
+            self._http_thread = None
+        if self.flask_app is not None:
+            try:
+                shutdown_app(self.flask_app)
+            except Exception:
+                pass
+            self.flask_app = None
+        if self.controller is not None:
+            try:
+                self.controller.close()
+            except Exception:
+                pass
+            self.controller = None
+        elif self.hardware is not None:
+            for name in ("display", "audio", "button", "servo"):
+                closer = getattr(getattr(self.hardware, name, None), "close", None)
+                if callable(closer):
+                    try:
+                        closer()
+                    except Exception:
+                        pass
+        if self.hardware is not None and not self.enable_flask:
+            for name in ("camera", "mic"):
+                closer = getattr(getattr(self.hardware, name, None), "close", None)
+                if callable(closer):
+                    try:
+                        closer()
+                    except Exception:
+                        pass
+        self._started = False
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    config = apply_cli_overrides(load_config(args.config), args)
+    forced = parse_force_grid(args.force_grid) if args.force_grid else None
+    app = CrowFeedApp(
+        config,
+        mock=wants_mocks(config),
+        force_grid_value=forced,
+        enable_flask=not args.no_flask,
+        headless=True if args.headless else None,
+    )
+
+    def _handle_signal(_signum, _frame):
+        app.request_stop()
+
+    signal.signal(signal.SIGINT, _handle_signal)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _handle_signal)
+    app.run_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>CrowFeed live</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='live.css') }}">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <h1>CrowFeed</h1>
+        <p class="sub">Live machine view</p>
+      </div>
+    </div>
+    <div class="pills">
+      <span id="live-pill" class="pill">Standby</span>
+      <span id="audio-pill" class="pill muted">Audio off</span>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div class="viewport">
+      <canvas id="video" class="live-video" width="640" height="480" aria-label="Live camera video"></canvas>
+      <img id="video-fallback" class="live-fallback" alt="" hidden>
+      <audio id="audio" hidden></audio>
+      <div id="placeholder" class="placeholder">
+        <p>Camera ready</p>
+        <span>Tap Start to watch and listen</span>
+      </div>
+    </div>
+    <p id="status" class="status">Waiting to start</p>
+  </main>
+
+  <footer class="dock">
+    <button id="start" type="button">Start live view</button>
+  </footer>
+
+  <noscript>
+    <p>Enable JavaScript to play microphone audio with the live camera.</p>
+  </noscript>
+
+  <script src="{{ url_for('static', filename='live.js') }}"></script>
+</body>
+</html>

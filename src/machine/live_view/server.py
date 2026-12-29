@@ -1,0 +1,222 @@
+"""Live view web page: MJPEG camera plus synchronized mic audio, served by Flask."""
+
+from __future__ import annotations
+
+import struct
+import threading
+import time
+from pathlib import Path
+
+from flask import Flask, Response, jsonify, render_template
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+
+AUDIO_MAGIC = b"CFAD"
+MJPEG_BOUNDARY = "crowfeedframe"
+
+
+class LiveHub:
+    """Fan-out latest camera frames and mic chunks to HTTP clients."""
+
+    def __init__(self, camera, mic):
+        self.camera = camera
+        self.mic = mic
+        self.sample_rate = int(getattr(mic, "sample_rate", 16000))
+        self.channels = int(getattr(mic, "channels", 1))
+        self.sample_width = int(getattr(mic, "sample_width", 2))
+        self._lock = threading.Lock()
+        self._frame_ready = threading.Condition(self._lock)
+        self._audio_ready = threading.Condition(self._lock)
+        self._latest_jpeg = b""
+        self._latest_video_ts = 0.0
+        self._frame_id = 0
+        self._latest_audio = b""
+        self._latest_audio_ts = 0.0
+        self._audio_id = 0
+        self._audio_seq = 0
+        self._stop = threading.Event()
+        self._threads = []
+        self._started = False
+
+    def start(self) -> None:
+        if self._started:
+            return
+        self._started = True
+        video_thread = threading.Thread(target=self._pump_video, name="crowfeed-video", daemon=True)
+        audio_thread = threading.Thread(target=self._pump_audio, name="crowfeed-audio", daemon=True)
+        self._threads = [video_thread, audio_thread]
+        video_thread.start()
+        audio_thread.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self.camera.close()
+        except Exception:
+            pass
+        try:
+            self.mic.close()
+        except Exception:
+            pass
+        with self._lock:
+            self._frame_ready.notify_all()
+            self._audio_ready.notify_all()
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "ok": True,
+                "server_time": time.time(),
+                "video_ts": self._latest_video_ts,
+                "audio_ts": self._latest_audio_ts,
+                "sample_rate": self.sample_rate,
+                "channels": self.channels,
+            }
+
+    def wait_frame(self, last_id: int, timeout: float = 1.0):
+        deadline = time.time() + timeout
+        with self._frame_ready:
+            while not self._stop.is_set() and self._frame_id == last_id:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    break
+                self._frame_ready.wait(remaining)
+            return self._latest_jpeg, self._latest_video_ts, self._frame_id
+
+    def wait_audio(self, last_id: int, timeout: float = 1.0):
+        deadline = time.time() + timeout
+        with self._audio_ready:
+            while not self._stop.is_set() and self._audio_id == last_id:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    break
+                self._audio_ready.wait(remaining)
+            return self._latest_audio, self._latest_audio_ts, self._audio_id, self._audio_seq
+
+    def stopped(self) -> bool:
+        return self._stop.is_set()
+
+    def _pump_video(self) -> None:
+        try:
+            for jpeg in self.camera.frames():
+                if self._stop.is_set():
+                    break
+                if not jpeg:
+                    continue
+                timestamp = float(getattr(self.camera, "last_timestamp", 0.0) or time.time())
+                with self._frame_ready:
+                    self._latest_jpeg = jpeg
+                    self._latest_video_ts = timestamp
+                    self._frame_id += 1
+                    self._frame_ready.notify_all()
+        except Exception:
+            if not self._stop.is_set():
+                self._stop.set()
+
+    def _pump_audio(self) -> None:
+        try:
+            for chunk in self.mic.chunks():
+                if self._stop.is_set():
+                    break
+                if not chunk:
+                    continue
+                timestamp = float(getattr(self.mic, "last_timestamp", 0.0) or time.time())
+                with self._audio_ready:
+                    self._latest_audio = chunk
+                    self._latest_audio_ts = timestamp
+                    self._audio_id += 1
+                    self._audio_seq += 1
+                    self._audio_ready.notify_all()
+        except Exception:
+            if not self._stop.is_set():
+                self._stop.set()
+
+
+def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
+    header = struct.pack("<4sIdI", AUDIO_MAGIC, int(seq) & 0xFFFFFFFF, float(timestamp), len(payload))
+    return header + payload
+
+
+def create_app(camera, mic) -> Flask:
+    """Serve this camera and mic. shutdown_app() closes both."""
+    hub = LiveHub(camera, mic)
+    hub.start()
+
+    app = Flask(
+        __name__,
+        template_folder=str(PACKAGE_DIR / "templates"),
+        static_folder=str(PACKAGE_DIR / "static"),
+    )
+    app.config["CROWFEED_HUB"] = hub
+
+    @app.route("/")
+    def index():
+        return render_template("live.html")
+
+    @app.route("/health")
+    def health():
+        return jsonify({"ok": True, "status": "ok"})
+
+    @app.route("/sync")
+    def sync():
+        return jsonify(hub.snapshot())
+
+    @app.route("/video")
+    def video():
+        def generate():
+            last_id = 0
+            while not hub.stopped():
+                jpeg, timestamp, frame_id = hub.wait_frame(last_id, timeout=1.0)
+                if not jpeg or frame_id == last_id:
+                    continue
+                last_id = frame_id
+                header = (
+                    f"--{MJPEG_BOUNDARY}\r\n"
+                    "Content-Type: image/jpeg\r\n"
+                    f"Content-Length: {len(jpeg)}\r\n"
+                    f"X-Timestamp: {timestamp:.6f}\r\n"
+                    "\r\n"
+                ).encode("ascii")
+                yield header + jpeg + b"\r\n"
+
+        return Response(
+            generate(),
+            mimetype=f"multipart/x-mixed-replace; boundary={MJPEG_BOUNDARY}",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"},
+        )
+
+    @app.route("/audio")
+    def audio():
+        def generate():
+            last_id = 0
+            while not hub.stopped():
+                chunk, timestamp, audio_id, seq = hub.wait_audio(last_id, timeout=1.0)
+                if not chunk or audio_id == last_id:
+                    continue
+                last_id = audio_id
+                yield pack_audio_frame(seq, timestamp, chunk)
+
+        return Response(
+            generate(),
+            mimetype="application/octet-stream",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "X-Audio-Magic": "CFAD",
+                "X-Sample-Rate": str(hub.sample_rate),
+                "X-Channels": str(hub.channels),
+                "X-Sample-Width": str(hub.sample_width),
+                "X-Encoding": "pcm_s16le",
+            },
+        )
+
+    @app.teardown_appcontext
+    def _teardown(_exc):
+        return None
+
+    return app
+
+
+def shutdown_app(app: Flask) -> None:
+    hub = app.config.get("CROWFEED_HUB")
+    if hub is not None:
+        hub.close()
