@@ -2,7 +2,7 @@
 
 CrowFeed is a crow-operated 3x3 slot machine. A button press spins four food symbols, row or column wins highlight and dispense a serving, and a phone browser can watch the live camera with microphone audio.
 
-This repository contains the MVP Python service. Hardware assembly notes live in `spec/`. Pi install notes live in `deploy/README.md`.
+This repository contains the MVP Python service and the start of a phone app. Hardware assembly notes live in `spec/`. Pi install notes live in `deploy/README.md`.
 
 ## Layout
 
@@ -16,6 +16,7 @@ src/machine/         the machine's Python program
   slot_game/         the slot: rules, stock, rolls, and the pygame drawing
   live_view/         the Flask site that streams the camera and mic to a phone
   pi/                the real display, speaker, camera, mic, button and servo
+src/mobile/          the Flutter phone app; placeholder screens only so far
 test/                tests, run in number order
   mocks/             stand-ins for the Pi devices, used by --mock and the tests
 assets/              art and sounds
@@ -101,6 +102,10 @@ Pi hardware smoke (skips automatically off-Pi):
 ```powershell
 python test/11_pi_smoke.py
 ```
+
+## Phone app
+
+The app is later work, not part of the MVP. See `src/mobile/README.md` to run and test it.
 
 ## Raspberry Pi
 

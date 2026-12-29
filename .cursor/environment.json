@@ -1,0 +1,5 @@
+{
+  "platform": "macos",
+  "baseInstall": "[ -d \"$HOME/flutter\" ] || git clone --depth 1 -b 3.50.1 https://github.com/flutter/flutter.git \"$HOME/flutter\"",
+  "install": "cd src/mobile && \"$HOME/flutter/bin/flutter\" pub get"
+}
