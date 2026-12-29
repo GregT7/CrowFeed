@@ -31,18 +31,25 @@ void main() {
     expect(find.widgetWithText(AppBar, 'Live view'), findsOneWidget);
     expect(find.text('Watch'), findsOneWidget);
 
-    const placeholders = ['Recordings', 'Logs', 'Health', 'Settings'];
+    const placeholders = ['Recordings', 'Logs', 'Settings'];
     for (final title in placeholders) {
       await openTab(tester, title);
       expect(find.widgetWithText(AppBar, title), findsOneWidget);
       expect(find.text('Not built yet'), findsOneWidget);
     }
 
+    await openTab(tester, 'Health');
+    expect(find.widgetWithText(AppBar, 'Health'), findsOneWidget);
+    expect(
+      find.text('Set the machine address on Live view first.'),
+      findsOneWidget,
+    );
+
     await openTab(tester, 'Live');
     expect(find.widgetWithText(AppBar, 'Live view'), findsOneWidget);
     expect(
       find.byType(NavigationDestination),
-      findsNWidgets(placeholders.length + 1),
+      findsNWidgets(placeholders.length + 2),
     );
   });
 

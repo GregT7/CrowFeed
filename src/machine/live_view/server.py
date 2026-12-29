@@ -9,6 +9,8 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, render_template
 
+from live_view.parts import check_parts
+
 PACKAGE_DIR = Path(__file__).resolve().parent
 
 AUDIO_MAGIC = b"CFAD"
@@ -137,7 +139,7 @@ def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
     return header + payload
 
 
-def create_app(camera, mic) -> Flask:
+def create_app(camera, mic, hardware=None) -> Flask:
     """Serve this camera and mic. shutdown_app() closes both."""
     hub = LiveHub(camera, mic)
     hub.start()
@@ -148,6 +150,7 @@ def create_app(camera, mic) -> Flask:
         static_folder=str(PACKAGE_DIR / "static"),
     )
     app.config["CROWFEED_HUB"] = hub
+    app.config["CROWFEED_HARDWARE"] = hardware
 
     @app.route("/")
     def index():
@@ -156,6 +159,10 @@ def create_app(camera, mic) -> Flask:
     @app.route("/health")
     def health():
         return jsonify({"ok": True, "status": "ok"})
+
+    @app.route("/health/parts")
+    def health_parts():
+        return jsonify(check_parts(hub, app.config.get("CROWFEED_HARDWARE")))
 
     @app.route("/sync")
     def sync():
