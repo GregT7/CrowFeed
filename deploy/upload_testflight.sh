@@ -51,6 +51,11 @@ need ASC_ISSUER_ID
 need APPLE_TEAM_ID
 need ASC_KEY_P8_BASE64
 
+ASC_KEY_ID="$(printf '%s' "$ASC_KEY_ID" | tr -d '[:space:]')"
+ASC_ISSUER_ID="$(printf '%s' "$ASC_ISSUER_ID" | tr -d '[:space:]')"
+APPLE_TEAM_ID="$(printf '%s' "$APPLE_TEAM_ID" | tr -d '[:space:]')"
+export ASC_KEY_ID ASC_ISSUER_ID APPLE_TEAM_ID
+
 if [ -x "$HOME/flutter/bin/flutter" ]; then
   FLUTTER="$HOME/flutter/bin/flutter"
 elif command -v flutter >/dev/null 2>&1; then
@@ -144,6 +149,8 @@ AUTH=(
   -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 )
 
+# Archive unsigned so no development device is needed. The export signs it.
+rm -rf "$ARCHIVE"
 xcodebuild archive \
   -workspace ios/Runner.xcworkspace \
   -scheme Runner \
@@ -151,8 +158,7 @@ xcodebuild archive \
   -destination "generic/platform=iOS" \
   -archivePath "$ARCHIVE" \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-  CODE_SIGN_STYLE=Automatic \
-  "${AUTH[@]}"
+  CODE_SIGNING_ALLOWED=NO
 
 cat > "$EXPORT_PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

@@ -53,9 +53,7 @@ The cloud prompt must tell the agent to:
 
 ## Known upload failures
 
-`APPLE_TEAM_ID` with leading or trailing whitespace makes Xcode use the wrong team. `--check` only tests that the secret is set. `deploy/asc_next_build.py` strips spaces; `deploy/upload_testflight.sh` uses the raw value. If archive fails on team lookup, trim the secret in the environment and retry. Do not print the value.
-
-If automatic signing fails because this team has no registered iOS development devices, use the path that already worked: unsigned archive, App Store export with the API key, then `altool` upload. Do not invent a new signing setup.
+`deploy/upload_testflight.sh` strips whitespace from the IDs, builds an unsigned archive, and signs it during the App Store export with the API key, so no development device is needed. If signing still fails, report the error with secrets removed. Do not invent a new signing setup.
 
 If `ASC_KEY_P8_BASE64` does not decode to a private key, stop and say the secret is wrong. Do not ask the user to paste the key into chat.
 
@@ -67,7 +65,7 @@ If processing is `INVALID` or the upload failed, report the error text with secr
 
 ## Phone check
 
-After install, CrowFeed should open on Live view. Dummy live view works without the machine. Real screens need the machine address on the same Wi-Fi.
+After install, CrowFeed should open on Live view. Its screens need the machine address on the same Wi-Fi.
 
 ## Cloud prompt template
 
@@ -79,7 +77,5 @@ Do:
 2. git fetch and check out BRANCH at SHA.
 3. Run bash deploy/upload_testflight.sh --check. Do not print secrets.
 4. Run bash deploy/upload_testflight.sh.
-5. If APPLE_TEAM_ID has surrounding whitespace, trim it in the environment and retry. Do not print the value.
-6. If automatic signing fails because there is no registered development device, use an unsigned archive, App Store export with the API key, then altool upload. Do not change repo files unless the upload cannot succeed otherwise.
-7. Confirm App Store Connect processing. Report version, build number, delivery UUID if shown, and processing state. Never print secret values.
+5. Confirm App Store Connect processing. Report version, build number, delivery UUID if shown, and processing state. Never print secret values.
 ```
