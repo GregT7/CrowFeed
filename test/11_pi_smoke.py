@@ -32,14 +32,14 @@ def main() -> int:
     devices = None
     try:
         from hardware import create_hardware
-        from pi.button_servo import PiButton, PiServo
+        from pi.button_servo import PiButton, PiServoBank
         from config import load_config
 
         cfg = load_config()
         cfg["backend"] = "pi"
         devices = create_hardware(cfg, mock=False)
         check("pi button", isinstance(devices.button, PiButton), type(devices.button).__name__)
-        check("pi servo", isinstance(devices.servo, PiServo), type(devices.servo).__name__)
+        check("pi servo", isinstance(devices.servo, PiServoBank), type(devices.servo).__name__)
         check("display present", devices.display is not None)
         check("audio present", devices.audio is not None)
         check("camera present", devices.camera is not None)

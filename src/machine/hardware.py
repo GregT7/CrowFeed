@@ -36,7 +36,7 @@ def create_hardware(config: dict, mock: bool) -> SimpleNamespace:
 
 def _pi_devices(config: dict) -> SimpleNamespace:
     from pi.audio import PiAudio
-    from pi.button_servo import PiButton, PiServo
+    from pi.button_servo import PiButton, PiServoBank, servo_gpio_map
     from pi.camera import PiCamera
     from pi.display import PiDisplay
     from pi.mic import PiMic
@@ -46,7 +46,7 @@ def _pi_devices(config: dict) -> SimpleNamespace:
             gpio=int(config.get("button_gpio", 17)),
             debounce_ms=int(config.get("debounce_ms", 50)),
         ),
-        servo=PiServo(gpio=int(config.get("servo_gpio", 12))),
+        servo=PiServoBank(gpio_by_food=servo_gpio_map(config)),
         display=PiDisplay(config),
         audio=PiAudio(config),
         camera=PiCamera(config=config),

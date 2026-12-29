@@ -1,8 +1,9 @@
 """Pi part checker: test one hardware part at a time.
 
 Unlike 11_pi_smoke.py, this script opens a single device, exercises it, and
-closes it before the next part. It moves the servo and waits for a real
-arcade-button press. Off-Pi it skips unless --mock is set.
+closes it before the next part. It moves each hopper-gate servo, or the
+bank one food at a time, and waits for a real arcade-button press. Off-Pi
+it skips unless --mock is set.
 
 This is developer bring-up, not an MVP test in spec/test.md.
 """
@@ -27,6 +28,7 @@ sys.path.insert(0, str(MACHINE))
 from assets import cue_path, ensure_assets  # noqa: E402
 from config import load_config  # noqa: E402
 from hardware import is_raspberry_pi  # noqa: E402
+from pi.button_servo import servo_gpio_map  # noqa: E402
 
 PARTS = ("display", "speaker", "button", "camera", "mic", "servo")
 PART_ALIASES = {"audio": "speaker"}
@@ -177,9 +179,9 @@ def open_servo(config: dict, mock: bool):
         from mocks.button_servo import MockServo
 
         return MockServo()
-    from pi.button_servo import PiServo
+    from pi.button_servo import PiServoBank
 
-    return PiServo(gpio=int(config.get("servo_gpio", 12)))
+    return PiServoBank(gpio_by_food=servo_gpio_map(config))
 
 
 def hold(seconds: float) -> None:
@@ -415,19 +417,42 @@ def check_mic(config: dict, mock: bool, auto_yes: bool, bag: DeviceBag, seconds:
 
 
 def check_servo(config: dict, mock: bool, auto_yes: bool, bag: DeviceBag) -> str:
-    gpio = int(config.get("servo_gpio", 12))
+    pins = servo_gpio_map(config)
+    foods = list(config.get("foods") or pins.keys())
     print("\n=== servo ===")
-    print(f"Servo PWM is GPIO {gpio}. Signal only.")
-    print("Servo 5V must come from the separate bank rail, not the Pi 5V pins.")
-    print("Grounds must be common. Keep hands clear of the horn.")
+    print("Four hopper-gate servos, one per food. PWM is signal only.")
+    for food in foods:
+        print(f"  {food}: GPIO {pins.get(food, '?')}")
+    print("Keep button GPIO 17 and I2S 18/19/21 free.")
+    print("Servo 5V must come from the separate 18W bank rail, not the Pi 5V pins.")
+    print("18W at 5V is 3.6A. One LFD-01M stall is up to 1.1A, so move one servo at a time.")
+    print("Grounds must be common. Keep hands clear of the horns and metering pockets.")
+    print("Each cycle: pocket fills under the hopper, dumps to the open crow tray, then returns.")
     servo = bag.track(open_servo(config, mock))
+    results: list[str] = []
     try:
-        print("Moving the servo: max, min, then mid.")
-        moved = servo.dispense("peanuts")
-        if not moved:
-            print("servo.dispense() returned false.")
+        bank = ask("Exercise the whole servo bank, one food at a time?", auto_yes)
+        if bank == "fail":
             return "fail"
-        return ask("Did the servo horn move through that dispense motion?", auto_yes)
+        selected = foods if bank == "pass" else foods[:1]
+        if bank == "skip":
+            print("Bank prompt skipped; checking peanuts only.")
+            selected = ["peanuts"]
+        for food in selected:
+            gpio = pins.get(food, "?")
+            print(f"Moving the {food} servo on GPIO {gpio}: fill, dump, then return.")
+            moved = servo.dispense(food)
+            if not moved:
+                print(f"servo.dispense({food!r}) returned false.")
+                results.append("fail")
+                continue
+            results.append(
+                ask(
+                    f"Did the {food} hopper pocket fill, dump to the tray, and return?",
+                    auto_yes,
+                )
+            )
+        return combine(*results) if results else "fail"
     finally:
         bag.close_all()
 
