@@ -1,0 +1,559 @@
+"""Record the live camera, microphone, and a logs snapshot into renameable folders."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import struct
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+META_NAME = "recording.json"
+STILL_NAME = "still.jpg"
+CAMERA_NAME = "camera.avi"
+MIC_NAME = "mic.wav"
+LOGS_NAME = "logs.jsonl"
+GAPS = ("speaker", "screen")
+
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,79}$")
+_RESERVED = {
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
+
+
+class RecordingError(Exception):
+    """A recording request that the caller can fix, such as a bad name."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def safe_name(name: str) -> str:
+    """A single path segment that is safe as a folder or file name."""
+    text = str(name or "").strip()
+    if not _SAFE_NAME.match(text) or text in {".", ".."}:
+        raise RecordingError("invalid name")
+    if text.split(".")[0].lower() in _RESERVED:
+        raise RecordingError("invalid name")
+    return text
+
+
+def jpeg_size(data: bytes) -> tuple[int, int]:
+    """Width and height from a JPEG SOF marker, or 640x480 if none is found."""
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return 640, 480
+    index = 2
+    while index < len(data) - 8:
+        if data[index] != 0xFF:
+            index += 1
+            continue
+        marker = data[index + 1]
+        if marker in (0xD8, 0xD9) or marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            index += 2
+            continue
+        if marker == 0xDA:
+            break
+        length = struct.unpack(">H", data[index + 2 : index + 4])[0]
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            height, width = struct.unpack(">HH", data[index + 5 : index + 9])
+            return int(width), int(height)
+        index += 2 + length
+    return 640, 480
+
+
+def file_kind(name: str) -> str:
+    lower = name.lower()
+    if lower == META_NAME:
+        return "meta"
+    if lower.endswith((".jpg", ".jpeg", ".png")):
+        return "still"
+    if lower.endswith((".avi", ".mjpeg", ".mp4", ".mov")):
+        return "video"
+    if lower.endswith((".wav", ".pcm", ".mp3", ".ogg")):
+        return "audio"
+    if lower.endswith((".jsonl", ".log", ".txt")):
+        return "logs"
+    return "file"
+
+
+class MjpegAviWriter:
+    """Write JPEG frames as an MJPEG AVI without ffmpeg."""
+
+    def __init__(self, path: Path, width: int, height: int, fps: float):
+        self.path = Path(path)
+        self.width = max(int(width), 1)
+        self.height = max(int(height), 1)
+        self.fps = max(float(fps), 1.0)
+        self._handle = self.path.open("wb")
+        self._frames: list[tuple[int, int]] = []
+        self._movi_data = 0
+        self._write_headers(0, 0)
+
+    def write(self, jpeg: bytes) -> None:
+        if not jpeg:
+            return
+        payload = jpeg if len(jpeg) % 2 == 0 else jpeg + b"\x00"
+        offset = self._handle.tell()
+        self._handle.write(b"00dc")
+        self._handle.write(struct.pack("<I", len(jpeg)))
+        self._handle.write(payload)
+        # idx1 offsets are from the 'movi' fourcc.
+        movi_fourcc = 12 + 8 + self._hdrl_size() + 8
+        self._frames.append((offset - movi_fourcc, len(jpeg)))
+        self._movi_data += 8 + len(payload)
+
+    def close(self) -> None:
+        if self._handle.closed:
+            return
+        self._handle.flush()
+        frame_count = len(self._frames)
+        max_frame = max((size for _offset, size in self._frames), default=0)
+        self._handle.seek(0)
+        self._write_headers(frame_count, max_frame)
+        self._handle.seek(0, 2)
+        self._handle.write(b"idx1")
+        self._handle.write(struct.pack("<I", 16 * frame_count))
+        for offset, size in self._frames:
+            self._handle.write(b"00dc")
+            self._handle.write(struct.pack("<III", 0x10, offset, size))
+        riff_size = self._handle.tell() - 8
+        self._handle.seek(4)
+        self._handle.write(struct.pack("<I", riff_size))
+        self._handle.close()
+
+    def _hdrl_size(self) -> int:
+        # LIST hdrl payload: avih chunk + LIST strl
+        return 4 + (8 + 56) + (8 + 4 + (8 + 56) + (8 + 40))
+
+    def _write_headers(self, frame_count: int, max_frame: int) -> None:
+        microsec = int(round(1_000_000 / self.fps))
+        hdrl_payload = self._hdrl_size()
+        strl_payload = 4 + (8 + 56) + (8 + 40)
+        movi_payload = 4 + self._movi_data
+        handle = self._handle
+        handle.write(b"RIFF")
+        handle.write(struct.pack("<I", 0))
+        handle.write(b"AVI ")
+        handle.write(b"LIST")
+        handle.write(struct.pack("<I", hdrl_payload))
+        handle.write(b"hdrl")
+        handle.write(b"avih")
+        handle.write(struct.pack("<I", 56))
+        handle.write(
+            struct.pack(
+                "<IIIIIIIIII4I",
+                microsec,
+                max_frame * int(self.fps),
+                0,
+                0x10,
+                frame_count,
+                0,
+                1,
+                max_frame,
+                self.width,
+                self.height,
+                0,
+                0,
+                0,
+                0,
+            )
+        )
+        handle.write(b"LIST")
+        handle.write(struct.pack("<I", strl_payload))
+        handle.write(b"strl")
+        handle.write(b"strh")
+        handle.write(struct.pack("<I", 56))
+        handle.write(b"vids")
+        handle.write(b"MJPG")
+        handle.write(
+            struct.pack(
+                "<IHHIIIIIIIIhhhh",
+                0,
+                0,
+                0,
+                0,
+                1,
+                int(round(self.fps)),
+                0,
+                frame_count,
+                max_frame,
+                0xFFFFFFFF,
+                0,
+                0,
+                0,
+                self.width,
+                self.height,
+            )
+        )
+        handle.write(b"strf")
+        handle.write(struct.pack("<I", 40))
+        handle.write(
+            struct.pack(
+                "<IiiHH4sIiiII",
+                40,
+                self.width,
+                self.height,
+                1,
+                24,
+                b"MJPG",
+                self.width * self.height * 3,
+                0,
+                0,
+                0,
+                0,
+            )
+        )
+        handle.write(b"LIST")
+        handle.write(struct.pack("<I", movi_payload))
+        handle.write(b"movi")
+
+
+class WavWriter:
+    """16-bit PCM WAV, sizes patched on close."""
+
+    def __init__(self, path: Path, sample_rate: int, channels: int, sample_width: int):
+        self.path = Path(path)
+        self.sample_rate = int(sample_rate)
+        self.channels = int(channels)
+        self.sample_width = int(sample_width)
+        self._handle = self.path.open("wb")
+        self._data_bytes = 0
+        self._write_header()
+
+    def write(self, pcm: bytes) -> None:
+        if not pcm:
+            return
+        self._handle.write(pcm)
+        self._data_bytes += len(pcm)
+
+    def close(self) -> None:
+        if self._handle.closed:
+            return
+        self._handle.seek(0)
+        self._write_header()
+        self._handle.close()
+
+    def _write_header(self) -> None:
+        byte_rate = self.sample_rate * self.channels * self.sample_width
+        block_align = self.channels * self.sample_width
+        bits = self.sample_width * 8
+        self._handle.write(b"RIFF")
+        self._handle.write(struct.pack("<I", 36 + self._data_bytes))
+        self._handle.write(b"WAVE")
+        self._handle.write(b"fmt ")
+        self._handle.write(struct.pack("<IHHIIHH", 16, 1, self.channels, self.sample_rate, byte_rate, block_align, bits))
+        self._handle.write(b"data")
+        self._handle.write(struct.pack("<I", self._data_bytes))
+
+
+class Recorder:
+    """One recording at a time, stored as a folder under recordings_dir."""
+
+    def __init__(
+        self,
+        recordings_dir: Path,
+        log_path: Optional[Path] = None,
+        sample_rate: int = 16000,
+        channels: int = 1,
+        sample_width: int = 2,
+        fps: float = 8.0,
+        width: int = 640,
+        height: int = 480,
+    ):
+        self.recordings_dir = Path(recordings_dir)
+        self.recordings_dir.mkdir(parents=True, exist_ok=True)
+        self.log_path = Path(log_path) if log_path else None
+        self.sample_rate = int(sample_rate)
+        self.channels = int(channels)
+        self.sample_width = int(sample_width)
+        self.fps = float(fps)
+        self.width = int(width)
+        self.height = int(height)
+        self._lock = threading.Lock()
+        self._active = False
+        self._folder: Optional[Path] = None
+        self._created = ""
+        self._avi: Optional[MjpegAviWriter] = None
+        self._wav: Optional[WavWriter] = None
+        self._still = b""
+        self._video_start = 0.0
+        self._audio_start = 0.0
+        self._frame_count = 0
+
+    def recording(self) -> bool:
+        with self._lock:
+            return self._active
+
+    def current_name(self) -> Optional[str]:
+        with self._lock:
+            return self._folder.name if self._folder is not None else None
+
+    def start(self) -> dict:
+        with self._lock:
+            if self._active:
+                raise RecordingError("already recording", 409)
+            name = self._new_folder_name()
+            folder = self.recordings_dir / name
+            folder.mkdir(parents=False, exist_ok=False)
+            created = utc_now()
+            self._folder = folder
+            self._created = created
+            self._still = b""
+            self._video_start = 0.0
+            self._audio_start = 0.0
+            self._frame_count = 0
+            self._avi = None
+            self._wav = WavWriter(folder / MIC_NAME, self.sample_rate, self.channels, self.sample_width)
+            self._active = True
+            meta = self._meta_dict(created, created, recording=True)
+            self._write_meta(folder, meta)
+            return {"ok": True, "recording": True, "folder": name, "created": created}
+
+    def stop(self) -> dict:
+        with self._lock:
+            if not self._active or self._folder is None:
+                raise RecordingError("not recording", 409)
+            folder = self._folder
+            created = self._created
+            self._finish_locked()
+            updated = utc_now()
+            self._snapshot_logs(folder)
+            if self._still:
+                (folder / STILL_NAME).write_bytes(self._still)
+            meta = self._meta_dict(created, updated, recording=False)
+            self._write_meta(folder, meta)
+            name = folder.name
+            self._folder = None
+            self._created = ""
+            return {"ok": True, "recording": False, "folder": name, "created": created, "updated": updated}
+
+    def close(self) -> None:
+        with self._lock:
+            if self._active and self._folder is not None:
+                folder = self._folder
+                created = self._created
+                self._finish_locked()
+                updated = utc_now()
+                self._snapshot_logs(folder)
+                if self._still:
+                    (folder / STILL_NAME).write_bytes(self._still)
+                self._write_meta(folder, self._meta_dict(created, updated, recording=False))
+                self._folder = None
+                self._created = ""
+
+    def add_frame(self, jpeg: bytes, timestamp: float) -> None:
+        if not jpeg:
+            return
+        with self._lock:
+            if not self._active or self._folder is None:
+                return
+            if self._avi is None:
+                width, height = jpeg_size(jpeg)
+                self.width = width
+                self.height = height
+                self._avi = MjpegAviWriter(self._folder / CAMERA_NAME, width, height, self.fps)
+                self._video_start = float(timestamp or time.time())
+            self._avi.write(jpeg)
+            self._frame_count += 1
+            if not self._still or self._frame_count == 1:
+                self._still = jpeg
+
+    def add_audio(self, pcm: bytes, timestamp: float) -> None:
+        if not pcm:
+            return
+        with self._lock:
+            if not self._active or self._wav is None:
+                return
+            if self._audio_start == 0.0:
+                self._audio_start = float(timestamp or time.time())
+            self._wav.write(pcm)
+
+    def list_recordings(self) -> dict:
+        folders = []
+        if self.recordings_dir.is_dir():
+            for path in self.recordings_dir.iterdir():
+                if path.is_dir():
+                    folders.append(self._folder_info(path))
+        folders.sort(key=lambda item: item.get("created") or "", reverse=True)
+        return {
+            "ok": True,
+            "recording": self.recording(),
+            "current": self.current_name(),
+            "folders": folders,
+        }
+
+    def rename_folder(self, folder: str, name: str) -> dict:
+        src = self._folder_path(folder)
+        dest_name = safe_name(name)
+        dest = self.recordings_dir / dest_name
+        with self._lock:
+            if self._active and self._folder is not None and self._folder.resolve() == src.resolve():
+                raise RecordingError("cannot rename the recording in progress", 409)
+            if dest.exists():
+                raise RecordingError("name already used", 409)
+            src.rename(dest)
+            meta = self._read_meta(dest)
+            meta["updated"] = utc_now()
+            self._write_meta(dest, meta)
+        return {"ok": True, "folder": dest_name}
+
+    def rename_file(self, folder: str, filename: str, name: str) -> dict:
+        directory = self._folder_path(folder)
+        src_name = safe_name(filename)
+        dest_name = safe_name(name)
+        src = directory / src_name
+        dest = directory / dest_name
+        with self._lock:
+            if self._active and self._folder is not None and self._folder.resolve() == directory.resolve():
+                raise RecordingError("cannot rename files while recording", 409)
+            if not src.is_file():
+                raise RecordingError("file not found", 404)
+            if dest.exists():
+                raise RecordingError("name already used", 409)
+            src.rename(dest)
+            meta = self._read_meta(directory)
+            if meta.get("main_still") == src_name:
+                meta["main_still"] = dest_name
+            files = dict(meta.get("files") or {})
+            for key, value in list(files.items()):
+                if value == src_name:
+                    files[key] = dest_name
+            meta["files"] = files
+            meta["updated"] = utc_now()
+            self._write_meta(directory, meta)
+        return {"ok": True, "folder": directory.name, "file": dest_name}
+
+    def file_path(self, folder: str, filename: str) -> Path:
+        directory = self._folder_path(folder)
+        path = directory / safe_name(filename)
+        if not path.is_file():
+            raise RecordingError("file not found", 404)
+        return path
+
+    def preview_path(self, folder: str, filename: Optional[str] = None) -> Path:
+        directory = self._folder_path(folder)
+        meta = self._read_meta(directory)
+        if filename:
+            target = safe_name(filename)
+            kind = file_kind(target)
+            if kind == "still":
+                path = directory / target
+                if path.is_file():
+                    return path
+            if kind != "video":
+                raise RecordingError("no preview", 404)
+        still_name = str(meta.get("main_still") or STILL_NAME)
+        try:
+            still_name = safe_name(still_name)
+        except RecordingError:
+            still_name = STILL_NAME
+        path = directory / still_name
+        if path.is_file():
+            return path
+        fallback = directory / STILL_NAME
+        if fallback.is_file():
+            return fallback
+        raise RecordingError("preview not found", 404)
+
+    def _finish_locked(self) -> None:
+        self._active = False
+        avi = self._avi
+        wav = self._wav
+        self._avi = None
+        self._wav = None
+        if avi is not None:
+            avi.close()
+        elif self._folder is not None:
+            MjpegAviWriter(self._folder / CAMERA_NAME, self.width, self.height, self.fps).close()
+        if wav is not None:
+            wav.close()
+
+    def _snapshot_logs(self, folder: Path) -> None:
+        dest = folder / LOGS_NAME
+        source = self.log_path
+        if source is not None and source.is_file():
+            shutil.copyfile(source, dest)
+        else:
+            dest.write_text("", encoding="utf-8")
+
+    def _new_folder_name(self) -> str:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        name = stamp
+        index = 2
+        while (self.recordings_dir / name).exists():
+            name = f"{stamp}_{index}"
+            index += 1
+        return name
+
+    def _folder_path(self, folder: str) -> Path:
+        path = self.recordings_dir / safe_name(folder)
+        if not path.is_dir():
+            raise RecordingError("folder not found", 404)
+        return path
+
+    def _folder_info(self, path: Path) -> dict:
+        meta = self._read_meta(path)
+        files = []
+        for child in sorted(path.iterdir(), key=lambda item: item.name.lower()):
+            if child.is_file():
+                files.append({"name": child.name, "kind": file_kind(child.name), "size": child.stat().st_size})
+        created = meta.get("created") or datetime.fromtimestamp(path.stat().st_ctime, timezone.utc).isoformat()
+        updated = meta.get("updated") or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+        still = meta.get("main_still") or STILL_NAME
+        return {
+            "name": path.name,
+            "created": created,
+            "updated": updated,
+            "main_still": still,
+            "recording": bool(meta.get("recording")),
+            "files": files,
+        }
+
+    def _meta_dict(self, created: str, updated: str, recording: bool) -> dict:
+        return {
+            "created": created,
+            "updated": updated,
+            "main_still": STILL_NAME,
+            "files": {
+                "camera": CAMERA_NAME,
+                "mic": MIC_NAME,
+                "logs": LOGS_NAME,
+                "still": STILL_NAME,
+            },
+            "video_start": self._video_start,
+            "audio_start": self._audio_start,
+            "sample_rate": self.sample_rate,
+            "channels": self.channels,
+            "sample_width": self.sample_width,
+            "fps": self.fps,
+            "gaps": list(GAPS),
+            "recording": recording,
+        }
+
+    def _read_meta(self, folder: Path) -> dict:
+        path = folder / META_NAME
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _write_meta(self, folder: Path, meta: dict) -> None:
+        path = folder / META_NAME
+        path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")

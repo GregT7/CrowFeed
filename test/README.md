@@ -19,6 +19,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 10. `python test/10_full_mock_session.py` — end-to-end mock session: win, lose, busy lock, stop
 11. `python test/11_pi_smoke.py` — Pi hardware smoke; prints skip and exits 0 off-Pi. Opens every device together. Does not move the servo or wait for a button press.
 12. `python test/12_pi_parts.py` — interactive Pi part checker; one device at a time, including servo motion and a wait for a button press. Prints skip and exits 0 off-Pi. Use `--part display|speaker|button|camera|mic|servo` to retest one part. On this PC: `python test/12_pi_parts.py --mock --yes`.
+13. `python test/13_recordings.py` — record start/stop, folder list, rename, fetch, and preview
 
 ## Full mock suite
 
@@ -26,7 +27,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 python test/run_all.py
 ```
 
-`run_all.py` executes tests 00-10 in order and stops at the first failure. It does not run the Pi smoke test or the Pi part checker.
+`run_all.py` executes tests 00-10 and 13 in order and stops at the first failure. It does not run the Pi smoke test or the Pi part checker.
 
 Install Windows/dev dependencies first:
 

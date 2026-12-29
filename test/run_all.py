@@ -1,4 +1,4 @@
-"""Run CrowFeed tests 00-10 in order and stop at the first failure."""
+"""Run CrowFeed tests 00-10 and 13 in order and stop at the first failure."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ TESTS = [
     "08_button_servo.py",
     "09_flask.py",
     "10_full_mock_session.py",
+    "13_recordings.py",
 ]
 
 

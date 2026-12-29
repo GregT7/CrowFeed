@@ -14,9 +14,9 @@ src/machine/         the machine's Python program
   hardware.py        picks the real Pi devices or the mocks
   generate_assets.py makes the files in assets/
   slot_game/         the slot: rules, stock, rolls, and the pygame drawing
-  live_view/         the Flask site that streams the camera and mic to a phone
+  live_view/         the Flask site that streams the camera and mic, and records them
   pi/                the real display, speaker, camera, mic, button and servo
-src/mobile/          the Flutter phone app; live view of the camera and microphone, other screens still placeholders
+src/mobile/          the Flutter phone app; live view, recordings, other screens still placeholders
 test/                tests, run in number order
   mocks/             stand-ins for the Pi devices, used by --mock and the tests
 assets/              art and sounds

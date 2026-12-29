@@ -7,9 +7,13 @@ import threading
 import time
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, render_template
+from flask import Flask, Response, jsonify, render_template, request, send_file
+
+from config import REPO_ROOT
+from live_view.recorder import Recorder, RecordingError
 
 PACKAGE_DIR = Path(__file__).resolve().parent
+DEFAULT_RECORDINGS_DIR = REPO_ROOT / "recordings"
 
 AUDIO_MAGIC = b"CFAD"
 MJPEG_BOUNDARY = "crowfeedframe"
@@ -37,6 +41,8 @@ class LiveHub:
         self._stop = threading.Event()
         self._threads = []
         self._started = False
+        self._frame_listeners = []
+        self._audio_listeners = []
 
     def start(self) -> None:
         if self._started:
@@ -96,6 +102,28 @@ class LiveHub:
     def stopped(self) -> bool:
         return self._stop.is_set()
 
+    def add_frame_listener(self, callback) -> None:
+        with self._lock:
+            self._frame_listeners.append(callback)
+
+    def remove_frame_listener(self, callback) -> None:
+        with self._lock:
+            if callback in self._frame_listeners:
+                self._frame_listeners.remove(callback)
+
+    def add_audio_listener(self, callback) -> None:
+        with self._lock:
+            self._audio_listeners.append(callback)
+
+    def remove_audio_listener(self, callback) -> None:
+        with self._lock:
+            if callback in self._audio_listeners:
+                self._audio_listeners.remove(callback)
+
+    def latest_jpeg(self) -> bytes:
+        with self._lock:
+            return self._latest_jpeg
+
     def _pump_video(self) -> None:
         try:
             for jpeg in self.camera.frames():
@@ -108,7 +136,13 @@ class LiveHub:
                     self._latest_jpeg = jpeg
                     self._latest_video_ts = timestamp
                     self._frame_id += 1
+                    listeners = list(self._frame_listeners)
                     self._frame_ready.notify_all()
+                for callback in listeners:
+                    try:
+                        callback(jpeg, timestamp)
+                    except Exception:
+                        pass
         except Exception:
             if not self._stop.is_set():
                 self._stop.set()
@@ -126,7 +160,13 @@ class LiveHub:
                     self._latest_audio_ts = timestamp
                     self._audio_id += 1
                     self._audio_seq += 1
+                    listeners = list(self._audio_listeners)
                     self._audio_ready.notify_all()
+                for callback in listeners:
+                    try:
+                        callback(chunk, timestamp)
+                    except Exception:
+                        pass
         except Exception:
             if not self._stop.is_set():
                 self._stop.set()
@@ -137,10 +177,22 @@ def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
     return header + payload
 
 
-def create_app(camera, mic) -> Flask:
+def create_app(camera, mic, recordings_dir=None, log_path=None) -> Flask:
     """Serve this camera and mic. shutdown_app() closes both."""
     hub = LiveHub(camera, mic)
     hub.start()
+    recorder = Recorder(
+        Path(recordings_dir) if recordings_dir is not None else DEFAULT_RECORDINGS_DIR,
+        log_path=Path(log_path) if log_path is not None else None,
+        sample_rate=hub.sample_rate,
+        channels=hub.channels,
+        sample_width=hub.sample_width,
+        fps=float(getattr(camera, "fps", 8.0) or 8.0),
+        width=int(getattr(camera, "width", 640) or 640),
+        height=int(getattr(camera, "height", 480) or 480),
+    )
+    hub.add_frame_listener(recorder.add_frame)
+    hub.add_audio_listener(recorder.add_audio)
 
     app = Flask(
         __name__,
@@ -148,6 +200,7 @@ def create_app(camera, mic) -> Flask:
         static_folder=str(PACKAGE_DIR / "static"),
     )
     app.config["CROWFEED_HUB"] = hub
+    app.config["CROWFEED_RECORDER"] = recorder
 
     @app.route("/")
     def index():
@@ -209,6 +262,77 @@ def create_app(camera, mic) -> Flask:
             },
         )
 
+    def _recording_error(exc: RecordingError):
+        return jsonify({"ok": False, "error": str(exc)}), exc.status
+
+    def _json_body() -> dict:
+        payload = request.get_json(silent=True)
+        return payload if isinstance(payload, dict) else {}
+
+    @app.route("/recordings/start", methods=["POST"])
+    def recordings_start():
+        try:
+            result = recorder.start()
+            latest = hub.latest_jpeg()
+            if latest:
+                recorder.add_frame(latest, time.time())
+            return jsonify(result)
+        except RecordingError as exc:
+            return _recording_error(exc)
+
+    @app.route("/recordings/stop", methods=["POST"])
+    def recordings_stop():
+        try:
+            return jsonify(recorder.stop())
+        except RecordingError as exc:
+            return _recording_error(exc)
+
+    @app.route("/recordings")
+    def recordings_list():
+        return jsonify(recorder.list_recordings())
+
+    @app.route("/recordings/rename", methods=["POST"])
+    def recordings_rename_folder():
+        body = _json_body()
+        try:
+            return jsonify(recorder.rename_folder(body.get("folder", ""), body.get("name", "")))
+        except RecordingError as exc:
+            return _recording_error(exc)
+
+    @app.route("/recordings/rename_file", methods=["POST"])
+    def recordings_rename_file():
+        body = _json_body()
+        try:
+            return jsonify(
+                recorder.rename_file(body.get("folder", ""), body.get("file", ""), body.get("name", ""))
+            )
+        except RecordingError as exc:
+            return _recording_error(exc)
+
+    @app.route("/recordings/<folder>/preview")
+    def recordings_folder_preview(folder):
+        try:
+            path = recorder.preview_path(folder)
+        except RecordingError as exc:
+            return _recording_error(exc)
+        return send_file(path, mimetype="image/jpeg", max_age=0)
+
+    @app.route("/recordings/<folder>/files/<filename>/preview")
+    def recordings_file_preview(folder, filename):
+        try:
+            path = recorder.preview_path(folder, filename)
+        except RecordingError as exc:
+            return _recording_error(exc)
+        return send_file(path, mimetype="image/jpeg", max_age=0)
+
+    @app.route("/recordings/<folder>/files/<filename>")
+    def recordings_file(folder, filename):
+        try:
+            path = recorder.file_path(folder, filename)
+        except RecordingError as exc:
+            return _recording_error(exc)
+        return send_file(path, max_age=0, as_attachment=False, download_name=path.name)
+
     @app.teardown_appcontext
     def _teardown(_exc):
         return None
@@ -217,6 +341,12 @@ def create_app(camera, mic) -> Flask:
 
 
 def shutdown_app(app: Flask) -> None:
+    recorder = app.config.get("CROWFEED_RECORDER")
     hub = app.config.get("CROWFEED_HUB")
+    if recorder is not None:
+        if hub is not None:
+            hub.remove_frame_listener(recorder.add_frame)
+            hub.remove_audio_listener(recorder.add_audio)
+        recorder.close()
     if hub is not None:
         hub.close()

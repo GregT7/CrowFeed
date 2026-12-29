@@ -33,7 +33,7 @@ void main() {
 
     await openTab(tester, 'Recordings');
     expect(find.widgetWithText(AppBar, 'Recordings'), findsOneWidget);
-    expect(find.text('20261228_161204'), findsOneWidget);
+    expect(find.text('Start recording'), findsOneWidget);
 
     await openTab(tester, 'Logs');
     expect(find.widgetWithText(AppBar, 'Logs'), findsOneWidget);
