@@ -26,6 +26,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 17. `python test/13_wifi_ssh.py` — mock hotspot store and operator-only SSH status; responses never include the Wi-Fi password or a private key
 18. `python test/14_live_logs.py` — mock laptop streams live events, temperature, and free memory
 19. `python test/14_health_logs.py` — health checks write part events; `?part=` filters logs
+20. `python test/15_desktop.py` — the Pi game finds the desktop, minimizes on a shortcut, and redraws when restored
 
 ## Full mock suite
 

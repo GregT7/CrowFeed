@@ -216,3 +216,14 @@ Machine endpoints, while CrowFeed is running:
 - `POST /network/ssh/authorized_key` — JSON `{"public_key":"ssh-ed25519 ..."}`. Private keys are rejected.
 
 On Windows the mock records the request under `logs/ssh_access.json` and does not change this PC's SSH service. Applying sshd config and `authorized_keys` still needs a real Pi.
+
+## 13. Desktop and VNC
+
+This needs Raspberry Pi OS with the desktop. In `sudo raspi-config`:
+
+- System Options -> Boot / Auto Login -> Desktop Autologin
+- Interface Options -> VNC -> Enable
+
+Reboot, then connect from a VNC viewer to the Pi's address. `crowfeed.service` starts after the desktop and opens the game fullscreen inside it.
+
+Press **F11** or **Ctrl+Alt+M** to minimize the game. Use Ctrl+Alt+M if the VNC viewer keeps F11 for itself. The game keeps running while minimized. Click CrowFeed in the taskbar to bring it back.

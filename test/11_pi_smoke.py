@@ -54,6 +54,7 @@ def main() -> int:
         ]
         stock = {"peanuts": 5, "blueberries": 5, "grapes": 5, "mealworms": 5}
         devices.display.show_idle(idle_grid, stock, False)
+        devices.keys.poll()
         devices.audio.play("busy")
         devices.audio.stop("busy")
 
