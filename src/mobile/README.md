@@ -17,3 +17,12 @@ iPhone builds need a Mac. `.cursor/environment.json` sets up a macOS cloud agent
 ```bash
 ~/flutter/bin/flutter build ios --simulator
 ```
+
+The live view talks to the machine over `http://` on the local network. iOS allows that for local addresses, and Android allows cleartext HTTP.
+
+To sign and upload a TestFlight build from the macOS cloud agent, after the App Store Connect secrets are set:
+
+```bash
+bash deploy/upload_testflight.sh --check
+bash deploy/upload_testflight.sh
+```

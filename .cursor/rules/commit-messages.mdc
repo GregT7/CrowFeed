@@ -1,0 +1,16 @@
+---
+description: CrowFeed commit messages use CRFD ticket numbers, one commit per ticket
+alwaysApply: true
+---
+
+# Commit messages
+
+Every commit message is `CRFD-X: relevant message`.
+
+- `CRFD` is the ticket prefix.
+- `X` is the ticket number. Take the next number from git history: one more than the highest `CRFD-` number already used. A branch named `crfd-4_...` is ticket 4.
+- The message says what that ticket changed.
+
+One ticket gets one commit. Do not add another commit for a ticket that already has one. Do not put unrelated work in that ticket's commit.
+
+Example: `CRFD-4: show the machine camera and microphone in the phone app`
