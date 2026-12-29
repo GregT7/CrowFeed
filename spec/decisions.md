@@ -169,6 +169,10 @@ The arcade button LED uses a separate 5V rail from the same bank, not the Pi Zer
 
 All code is in `src/`, split by system. `src/machine/` is the Python program, with the slot game, the live view and the Pi devices in separate folders. Mock devices live in `test/mocks/`, outside `src/`; only `hardware.py` loads them, and only in mock mode. The slot game and the live view do not import each other.
 
+## 2026-12-28 22:10 — Phone app in Flutter
+
+The phone app is a Flutter app in `src/mobile/`, for iPhone and Android, with the ID `com.gregt7.crowfeed`. It has placeholder screens for the live view, recordings, settings, logs and health. The app stays later work, not MVP. iPhone builds run on a macOS cloud agent, because development is on Windows.
+
 ## Unresolved questions
 
 - Hosyond 5-inch display nits; listing watts are 2.3W
@@ -182,4 +186,3 @@ All code is in `src/`, split by system. `src/machine/` is the Python program, wi
 - Shade vs full sun
 - Final `roll_limit`; it is 10 for now
 - Whether idle screen already shows stopped state before the button press
-
