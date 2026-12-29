@@ -4,16 +4,20 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../demo/dummy_data.dart';
+import 'cameras.dart';
 import 'live_session.dart';
 import 'machine_address.dart';
 import 'sound_player.dart';
 
-/// The machine's camera and microphone, live.
+/// The machine's cameras and microphone, live.
 ///
-/// Story US-L01 in `spec/stories.md`. Choosing a camera (US-L02) and recording
-/// (US-L03) are not built yet.
+/// Stories US-L01 and US-L02 in `spec/stories.md`. Recording (US-L03) is not
+/// built yet.
 class LiveViewScreen extends StatefulWidget {
-  const LiveViewScreen({super.key});
+  const LiveViewScreen({super.key, this.loadCameras = fetchCameras});
+
+  /// Loads the machine camera list. Tests can pass a stub.
+  final Future<CameraList> Function(Uri machine) loadCameras;
 
   @override
   State<LiveViewScreen> createState() => _LiveViewScreenState();
@@ -35,6 +39,9 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   bool _muted = false;
   bool _demo = false;
   String? _addressError;
+  List<MachineCamera> _cameras = const [];
+  String? _cameraId;
+  int _connectGen = 0;
 
   @override
   void initState() {
@@ -64,9 +71,12 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     setState(() {
       _machine = machine;
       _lost = false;
+      _demo = false;
       _addressError = machine == null
           ? 'Enter an address like 192.168.1.20'
           : null;
+      _cameras = const [];
+      _cameraId = null;
     });
     if (machine == null) return;
     FocusScope.of(context).unfocus();
@@ -80,6 +90,8 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       _machine = null;
       _frame = null;
       _demo = false;
+      _cameras = const [];
+      _cameraId = null;
     });
   }
 
@@ -91,13 +103,48 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       _frame = null;
       _lost = false;
       _addressError = null;
+      _cameras = const [];
+      _cameraId = null;
     });
+  }
+
+  void _selectCamera(String? id) {
+    if (id == null || id == _cameraId) return;
+    setState(() {
+      _cameraId = id;
+      _frame = null;
+    });
+    if (_machine != null) _connect();
   }
 
   void _connect() {
     _disconnect();
+    final machine = _machine;
+    if (machine == null) return;
+    final gen = ++_connectGen;
+    unawaited(_startSession(machine, gen));
+  }
+
+  Future<void> _startSession(Uri machine, int gen) async {
+    try {
+      final listed = await widget.loadCameras(machine);
+      if (!mounted || gen != _connectGen || _machine == null) return;
+      setState(() {
+        _cameras = listed.cameras;
+        final ids = listed.cameras.map((camera) => camera.id).toSet();
+        if (_cameraId == null || !ids.contains(_cameraId)) {
+          _cameraId = listed.main.isNotEmpty && ids.contains(listed.main)
+              ? listed.main
+              : (listed.cameras.isEmpty ? null : listed.cameras.first.id);
+        }
+      });
+    } on Exception {
+      // Older machines have no /cameras; /video still serves the default view.
+    }
+    if (!mounted || gen != _connectGen || _machine == null) return;
     _session = LiveSession(
-      _machine!,
+      machine,
+      cameraId: _cameraId,
       onFrame: _showFrame,
       onSound: (pcm, rate) {
         if (!_muted) _sound.play(pcm, rate);
@@ -107,6 +154,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   }
 
   void _disconnect() {
+    _connectGen += 1;
     _retry?.cancel();
     _session?.close();
     _session = null;
@@ -167,6 +215,31 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
               errorText: _addressError,
             ),
           ),
+          if (watching && !_demo && _cameras.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            InputDecorator(
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                labelText: 'Main view',
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  isExpanded: true,
+                  value: _cameras.any((camera) => camera.id == _cameraId)
+                      ? _cameraId
+                      : _cameras.first.id,
+                  items: [
+                    for (final camera in _cameras)
+                      DropdownMenuItem(
+                        value: camera.id,
+                        child: Text(camera.name),
+                      ),
+                  ],
+                  onChanged: _selectCamera,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: watching ? _stop : _watch,

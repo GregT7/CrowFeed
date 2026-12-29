@@ -18,6 +18,8 @@ class PiCamera:
         config: Optional[dict] = None,
     ):
         cfg = config or {}
+        self.id = "csi"
+        self.name = "CSI camera"
         self.width = int(cfg.get("camera_width", width))
         self.height = int(cfg.get("camera_height", height))
         self.fps = float(cfg.get("camera_fps", fps))

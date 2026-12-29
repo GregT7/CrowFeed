@@ -43,6 +43,8 @@ def main() -> int:
         check("display present", devices.display is not None)
         check("audio present", devices.audio is not None)
         check("camera present", devices.camera is not None)
+        cameras = getattr(devices, "cameras", None) or [devices.camera]
+        check("camera sources", len(cameras) >= 1, str(len(cameras)))
         check("mic present", devices.mic is not None)
 
         idle_grid = [
@@ -69,13 +71,21 @@ def main() -> int:
         failures.append(f"exception: {exc}")
     finally:
         if devices is not None:
-            for name in ("display", "audio", "camera", "mic", "button", "servo"):
+            for name in ("display", "audio", "mic", "button", "servo"):
                 closer = getattr(getattr(devices, name, None), "close", None)
                 if callable(closer):
                     try:
                         closer()
                     except Exception as exc:
                         failures.append(f"{name} close failed: {exc}")
+            cameras = getattr(devices, "cameras", None) or [getattr(devices, "camera", None)]
+            for index, camera in enumerate(cameras):
+                closer = getattr(camera, "close", None)
+                if callable(closer):
+                    try:
+                        closer()
+                    except Exception as exc:
+                        failures.append(f"camera {index} close failed: {exc}")
 
     if failures:
         print("FAIL")

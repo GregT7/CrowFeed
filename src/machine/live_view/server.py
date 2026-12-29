@@ -6,13 +6,13 @@ import struct
 import threading
 import time
 from pathlib import Path
+from typing import Optional
 
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
 from config import REPO_ROOT
-from live_view.recorder import Recorder, RecordingError
-
 from live_view.parts import check_parts
+from live_view.recorder import Recorder, RecordingError
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_RECORDINGS_DIR = REPO_ROOT / "recordings"
@@ -21,11 +21,50 @@ AUDIO_MAGIC = b"CFAD"
 MJPEG_BOUNDARY = "crowfeedframe"
 
 
+def camera_id_of(camera, index: int = 0) -> str:
+    raw = getattr(camera, "id", None) or getattr(camera, "camera_id", None)
+    if raw:
+        return str(raw)
+    return "csi" if index == 0 else f"camera{index}"
+
+
+def camera_name_of(camera, camera_id: str) -> str:
+    raw = getattr(camera, "name", None)
+    return str(raw) if raw else camera_id
+
+
+def normalize_cameras(camera=None, cameras=None) -> list:
+    """Accept the old single camera or a list of camera sources."""
+    if cameras is None:
+        if camera is None:
+            raise ValueError("create_app needs a camera or cameras")
+        sources = [camera]
+    else:
+        sources = list(cameras)
+        if not sources and camera is not None:
+            sources = [camera]
+    if not sources:
+        raise ValueError("create_app needs at least one camera")
+    seen = set()
+    for index, source in enumerate(sources):
+        camera_id = camera_id_of(source, index)
+        if camera_id in seen:
+            camera_id = f"{camera_id}-{index}"
+        seen.add(camera_id)
+        source.id = camera_id
+        source.name = camera_name_of(source, camera_id)
+    return sources
+
+
 class LiveHub:
     """Fan-out latest camera frames and mic chunks to HTTP clients."""
 
-    def __init__(self, camera, mic):
-        self.camera = camera
+    def __init__(self, camera, mic, cameras=None):
+        sources = normalize_cameras(camera=camera, cameras=cameras)
+        self.cameras = {source.id: source for source in sources}
+        self.camera_order = [source.id for source in sources]
+        self.default_camera_id = self.camera_order[0]
+        self.camera = self.cameras[self.default_camera_id]
         self.mic = mic
         self.sample_rate = int(getattr(mic, "sample_rate", 16000))
         self.channels = int(getattr(mic, "channels", 1))
@@ -33,9 +72,9 @@ class LiveHub:
         self._lock = threading.Lock()
         self._frame_ready = threading.Condition(self._lock)
         self._audio_ready = threading.Condition(self._lock)
-        self._latest_jpeg = b""
-        self._latest_video_ts = 0.0
-        self._frame_id = 0
+        self._frames = {
+            camera_id: {"jpeg": b"", "ts": 0.0, "frame_id": 0} for camera_id in self.camera_order
+        }
         self._latest_audio = b""
         self._latest_audio_ts = 0.0
         self._audio_id = 0
@@ -46,22 +85,41 @@ class LiveHub:
         self._frame_listeners = []
         self._audio_listeners = []
 
+    def list_cameras(self) -> list[dict]:
+        return [
+            {"id": camera_id, "name": camera_name_of(self.cameras[camera_id], camera_id)}
+            for camera_id in self.camera_order
+        ]
+
+    def has_camera(self, camera_id: str) -> bool:
+        return camera_id in self.cameras
+
     def start(self) -> None:
         if self._started:
             return
         self._started = True
-        video_thread = threading.Thread(target=self._pump_video, name="crowfeed-video", daemon=True)
+        threads = []
+        for camera_id in self.camera_order:
+            video_thread = threading.Thread(
+                target=self._pump_video,
+                args=(camera_id,),
+                name=f"crowfeed-video-{camera_id}",
+                daemon=True,
+            )
+            threads.append(video_thread)
         audio_thread = threading.Thread(target=self._pump_audio, name="crowfeed-audio", daemon=True)
-        self._threads = [video_thread, audio_thread]
-        video_thread.start()
-        audio_thread.start()
+        threads.append(audio_thread)
+        self._threads = threads
+        for thread in threads:
+            thread.start()
 
     def close(self) -> None:
         self._stop.set()
-        try:
-            self.camera.close()
-        except Exception:
-            pass
+        for camera in self.cameras.values():
+            try:
+                camera.close()
+            except Exception:
+                pass
         try:
             self.mic.close()
         except Exception:
@@ -72,24 +130,27 @@ class LiveHub:
 
     def snapshot(self) -> dict:
         with self._lock:
+            latest = self._frames[self.default_camera_id]
             return {
                 "ok": True,
                 "server_time": time.time(),
-                "video_ts": self._latest_video_ts,
+                "video_ts": latest["ts"],
                 "audio_ts": self._latest_audio_ts,
                 "sample_rate": self.sample_rate,
                 "channels": self.channels,
             }
 
-    def wait_frame(self, last_id: int, timeout: float = 1.0):
+    def wait_frame(self, last_id: int, timeout: float = 1.0, camera_id: Optional[str] = None):
+        camera_id = camera_id or self.default_camera_id
         deadline = time.time() + timeout
         with self._frame_ready:
-            while not self._stop.is_set() and self._frame_id == last_id:
+            while not self._stop.is_set() and self._frames[camera_id]["frame_id"] == last_id:
                 remaining = deadline - time.time()
                 if remaining <= 0:
                     break
                 self._frame_ready.wait(remaining)
-            return self._latest_jpeg, self._latest_video_ts, self._frame_id
+            latest = self._frames[camera_id]
+            return latest["jpeg"], latest["ts"], latest["frame_id"]
 
     def wait_audio(self, last_id: int, timeout: float = 1.0):
         deadline = time.time() + timeout
@@ -124,21 +185,27 @@ class LiveHub:
 
     def latest_jpeg(self) -> bytes:
         with self._lock:
-            return self._latest_jpeg
+            return self._frames[self.default_camera_id]["jpeg"]
 
-    def _pump_video(self) -> None:
+    def _pump_video(self, camera_id: str) -> None:
+        camera = self.cameras[camera_id]
         try:
-            for jpeg in self.camera.frames():
+            for jpeg in camera.frames():
                 if self._stop.is_set():
                     break
                 if not jpeg:
                     continue
-                timestamp = float(getattr(self.camera, "last_timestamp", 0.0) or time.time())
+                timestamp = float(getattr(camera, "last_timestamp", 0.0) or time.time())
                 with self._frame_ready:
-                    self._latest_jpeg = jpeg
-                    self._latest_video_ts = timestamp
-                    self._frame_id += 1
-                    listeners = list(self._frame_listeners)
+                    latest = self._frames[camera_id]
+                    latest["jpeg"] = jpeg
+                    latest["ts"] = timestamp
+                    latest["frame_id"] += 1
+                    listeners = (
+                        list(self._frame_listeners)
+                        if camera_id == self.default_camera_id
+                        else []
+                    )
                     self._frame_ready.notify_all()
                 for callback in listeners:
                     try:
@@ -179,19 +246,28 @@ def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
     return header + payload
 
 
-def create_app(camera, mic, recordings_dir=None, log_path=None, store=None, hardware=None) -> Flask:
-    """Serve this camera and mic. shutdown_app() closes both."""
-    hub = LiveHub(camera, mic)
+def create_app(
+    camera=None,
+    mic=None,
+    cameras=None,
+    recordings_dir=None,
+    log_path=None,
+    store=None,
+    hardware=None,
+) -> Flask:
+    """Serve these cameras and mic. shutdown_app() closes them."""
+    hub = LiveHub(camera, mic, cameras=cameras)
     hub.start()
+    source = hub.camera
     recorder = Recorder(
         Path(recordings_dir) if recordings_dir is not None else DEFAULT_RECORDINGS_DIR,
         log_path=Path(log_path) if log_path is not None else None,
         sample_rate=hub.sample_rate,
         channels=hub.channels,
         sample_width=hub.sample_width,
-        fps=float(getattr(camera, "fps", 8.0) or 8.0),
-        width=int(getattr(camera, "width", 640) or 640),
-        height=int(getattr(camera, "height", 480) or 480),
+        fps=float(getattr(source, "fps", 8.0) or 8.0),
+        width=int(getattr(source, "width", 640) or 640),
+        height=int(getattr(source, "height", 480) or 480),
     )
     hub.add_frame_listener(recorder.add_frame)
     hub.add_audio_listener(recorder.add_audio)
@@ -222,12 +298,28 @@ def create_app(camera, mic, recordings_dir=None, log_path=None, store=None, hard
     def sync():
         return jsonify(hub.snapshot())
 
+    @app.route("/cameras")
+    def cameras():
+        return jsonify(
+            {
+                "ok": True,
+                "cameras": hub.list_cameras(),
+                "main": hub.default_camera_id,
+            }
+        )
+
     @app.route("/video")
     def video():
+        camera_id = (request.args.get("camera") or hub.default_camera_id).strip()
+        if not hub.has_camera(camera_id):
+            return jsonify({"ok": False, "error": "unknown camera", "camera": camera_id}), 404
+
         def generate():
             last_id = 0
             while not hub.stopped():
-                jpeg, timestamp, frame_id = hub.wait_frame(last_id, timeout=1.0)
+                jpeg, timestamp, frame_id = hub.wait_frame(
+                    last_id, timeout=1.0, camera_id=camera_id
+                )
                 if not jpeg or frame_id == last_id:
                     continue
                 last_id = frame_id

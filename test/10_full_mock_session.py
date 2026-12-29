@@ -122,6 +122,10 @@ def main() -> int:
                 html = response.read().decode("utf-8", errors="replace").lower()
                 check("live page loads", response.status == 200)
                 check("live page has video", "/video" in html or "<img" in html)
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/cameras", timeout=3) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+                ids = [item.get("id") for item in (payload.get("cameras") or [])]
+                check("mock lists two cameras", ids == ["csi", "usb"], str(ids))
 
             app.controller.force_next_grid(WIN_GRID)
             button.queue_press()

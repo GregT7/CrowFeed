@@ -23,16 +23,21 @@ Uri? machineUri(String typed) {
 /// One connection to the machine's `/video` and `/audio` feeds.
 ///
 /// The formats are set by `src/machine/live_view/server.py`. A session is used
-/// once: after [onLost] or [close], make a new one.
+/// once: after [onLost] or [close], make a new one. [cameraId] selects
+/// `/video?camera=ID`; omit it to keep the machine's default camera.
 class LiveSession {
   LiveSession(
     this.machine, {
     required this.onFrame,
     required this.onSound,
     required this.onLost,
+    this.cameraId,
   });
 
   final Uri machine;
+
+  /// Camera listed by `/cameras`, or null for `/video` with no query.
+  final String? cameraId;
 
   /// A JPEG picture.
   final void Function(Uint8List jpeg) onFrame;
@@ -81,7 +86,11 @@ class LiveSession {
 
   /// Each picture is a few header lines, an empty line, then the JPEG.
   Future<void> _readVideo() async {
-    final response = await _open('/video');
+    final cameraId = this.cameraId;
+    final path = (cameraId == null || cameraId.isEmpty)
+        ? '/video'
+        : '/video?camera=${Uri.encodeQueryComponent(cameraId)}';
+    final response = await _open(path);
     final reader = ByteReader(response.timeout(_patience));
     while (!_closed) {
       int? length;
