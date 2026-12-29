@@ -151,8 +151,24 @@ Change `User=pi` and `/home/pi/CrowFeed` if the Pi account or path is different.
 
 ## 10. Smoke check on the Pi
 
+Stop the slot app first if it is running, because the checker and the smoke test need the display, camera, and GPIO:
+
+```bash
+sudo systemctl stop crowfeed.service
+```
+
+Check one part at a time during bring-up. This script moves the servo and waits for a button press:
+
+```bash
+python3 test/12_pi_parts.py
+```
+
+Retest a single part with `--part display`, `speaker`, `button`, `camera`, `mic`, or `servo`.
+
+Then run the all-at-once smoke test:
+
 ```bash
 python3 test/11_pi_smoke.py
 ```
 
-That script talks to the real button, servo, display, audio, camera, and mic. Off-Pi it skips and exits 0.
+The smoke test constructs the real button, servo, display, audio, camera, and mic, shows idle, grabs one camera frame and one mic chunk, and polls the button once. It does not move the servo or wait for a button press. Off-Pi both scripts skip and exit 0.
