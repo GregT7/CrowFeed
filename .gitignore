@@ -13,7 +13,7 @@ __pycache__/
 *$py.class
 .venv/
 venv/
-logs/
+/logs/
 *.egg-info/
 .pytest_cache/
 
@@ -128,3 +128,4 @@ app.*.symbols
 !**/ios/**/default.perspectivev3
 !/packages/flutter_tools/test/data/dart_dependencies_test/**/.packages
 !/dev/ci/**/Gemfile.lock
+!/src/mobile/pubspec.lock
