@@ -11,7 +11,14 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from config import DEFAULT_CONFIG_PATH, REPO_ROOT, load_config
+from config import (
+    DEFAULT_CONFIG_PATH,
+    REPO_ROOT,
+    load_config,
+    normalize_settings,
+    operator_settings,
+    save_config,
+)
 from hardware import create_hardware, wants_mocks
 from live_view.server import create_app, shutdown_app
 from slot_game.log import EventLog
@@ -145,8 +152,10 @@ class CrowFeedApp:
         force_grid_value=None,
         enable_flask: bool = True,
         headless: Optional[bool] = None,
+        config_path=None,
     ):
         self.config = dict(config)
+        self.config_path = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
         self.mock = bool(mock)
         self.force_grid_value = force_grid_value
         self.enable_flask = bool(enable_flask)
@@ -161,6 +170,7 @@ class CrowFeedApp:
         self._http_server = None
         self._http_thread = None
         self._stop = threading.Event()
+        self._lock = threading.Lock()
         self._started = False
 
     def start(self) -> None:
@@ -197,7 +207,8 @@ class CrowFeedApp:
         if self.enable_flask:
             self._start_flask()
         self._started = True
-        self.controller.start_session()
+        with self._lock:
+            self.controller.start_session()
 
     def _start_flask(self) -> None:
         from werkzeug.serving import make_server
@@ -213,6 +224,8 @@ class CrowFeedApp:
             hardware=self.hardware,
             display=self.hardware.display,
             audio=self.hardware.audio,
+            get_settings=self.get_settings,
+            put_settings=self.put_settings,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))
@@ -228,13 +241,32 @@ class CrowFeedApp:
     def request_stop(self, *_args) -> None:
         self._stop.set()
 
+    def get_settings(self) -> dict:
+        with self._lock:
+            if self.controller is None:
+                return operator_settings(self.config)
+            return self.controller.current_settings()
+
+    def put_settings(self, payload) -> dict:
+        settings = normalize_settings(payload, self.config)
+        with self._lock:
+            if self.controller is None:
+                raise RuntimeError("machine is not running")
+            applied = self.controller.apply_settings(settings)
+            stored = load_config(self.config_path)
+            stored.update(applied)
+            save_config(stored, self.config_path)
+            self.config.update(applied)
+            return applied
+
     def poll_inputs(self) -> None:
-        self._poll_keys()
-        if self.controller is None:
-            return
-        if self.force_grid_value is not None and self.controller.state in ("idle", "stopped"):
-            self.controller.force_next_grid(self.force_grid_value)
-        self.controller.tick()
+        with self._lock:
+            self._poll_keys()
+            if self.controller is None:
+                return
+            if self.force_grid_value is not None and self.controller.state in ("idle", "stopped"):
+                self.controller.force_next_grid(self.force_grid_value)
+            self.controller.tick()
 
     def _poll_keys(self) -> None:
         if self.hardware.keys is not None and self.hardware.keys.poll():
@@ -331,6 +363,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         force_grid_value=forced,
         enable_flask=not args.no_flask,
         headless=True if args.headless else None,
+        config_path=args.config,
     )
 
     def _handle_signal(_signum, _frame):

@@ -257,6 +257,8 @@ def create_app(
     hardware=None,
     display=None,
     audio=None,
+    get_settings=None,
+    put_settings=None,
 ) -> Flask:
     """Serve these cameras and mic. shutdown_app() closes them."""
     hub = LiveHub(camera, mic, cameras=cameras)
@@ -357,6 +359,23 @@ def create_app(
                 "main": hub.default_camera_id,
             }
         )
+
+    @app.route("/settings", methods=["GET", "PUT", "POST"])
+    def settings():
+        if request.method == "GET":
+            if get_settings is None:
+                return jsonify({"ok": False, "error": "settings are not available"}), 503
+            return jsonify(get_settings())
+        if put_settings is None:
+            return jsonify({"ok": False, "error": "settings are not available"}), 503
+        payload = request.get_json(silent=True)
+        try:
+            saved = put_settings(payload)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify(saved)
 
     @app.route("/video")
     def video():

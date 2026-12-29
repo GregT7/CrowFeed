@@ -99,6 +99,9 @@ class RoundController:
         self.log = log or _NullLog()
         self.rng = rng if rng is not None else random.Random()
         self.win_rate = float(config.get("win_rate", 75))
+        self.win_vertical = bool(config.get("win_vertical", True))
+        self.win_horizontal = bool(config.get("win_horizontal", True))
+        self.win_diagonal = bool(config.get("win_diagonal", False))
         self.spin_ms = int(config.get("spin_ms", 1800))
         self.column_stop_gap_ms = int(config.get("column_stop_gap_ms", 400))
         if "result_hold_ms" in config:
@@ -124,7 +127,13 @@ class RoundController:
         self.on_wait = None
         self._forced_grid = None
         resting_stock = None if self.stock.is_stopped() else self.stock.remaining()
-        self.grid = generate_grid(0, rng=self.rng, stock=resting_stock)
+        self.grid = generate_grid(
+            0,
+            rng=self.rng,
+            foods=self.stock.foods,
+            stock=resting_stock,
+            **self._win_rules(),
+        )
         self.last_winning_lines: list[dict] = []
         self.last_foods_dispensed: list[str] = []
         self.rounds_played = 0
@@ -132,6 +141,49 @@ class RoundController:
         self.display.set_rolls(self.rolls_left, self.roll_limit)
         if not self.start_ms:
             self._show_resting()  # Otherwise start_session() draws first.
+
+    def _win_rules(self) -> dict:
+        return {
+            "vertical": self.win_vertical,
+            "horizontal": self.win_horizontal,
+            "diagonal": self.win_diagonal,
+        }
+
+    def current_settings(self) -> dict:
+        return {
+            "win_rate": int(self.win_rate) if self.win_rate == int(self.win_rate) else self.win_rate,
+            "foods": list(self.stock.foods),
+            "win_vertical": self.win_vertical,
+            "win_horizontal": self.win_horizontal,
+            "win_diagonal": self.win_diagonal,
+            "total_reward_cutoff": int(self.stock.cutoff),
+            "roll_limit": int(self.roll_limit),
+        }
+
+    def apply_settings(self, settings: dict) -> dict:
+        """Apply operator settings to this running session."""
+        old_limit = self.roll_limit
+        self.win_rate = float(settings["win_rate"])
+        self.win_vertical = bool(settings["win_vertical"])
+        self.win_horizontal = bool(settings["win_horizontal"])
+        self.win_diagonal = bool(settings["win_diagonal"])
+        self.stock.set_cutoff(int(settings["total_reward_cutoff"]))
+        self.stock.set_foods(settings["foods"])
+        self.roll_limit = max(1, int(settings["roll_limit"]))
+        self.rolls_left = max(0, min(self.roll_limit, self.rolls_left + (self.roll_limit - old_limit)))
+        self.config.update(settings)
+        self.display.set_rolls(self.rolls_left, self.roll_limit)
+        if self.state in ("idle", "stopped"):
+            if not self.stock.is_stopped():
+                self.grid = generate_grid(
+                    0,
+                    rng=self.rng,
+                    foods=self.stock.foods,
+                    stock=self.stock.remaining(),
+                    **self._win_rules(),
+                )
+            self._show_resting()
+        return self.current_settings()
 
     def is_stopped(self) -> bool:
         return self.rolls_left <= 0 or self.stock.is_stopped()
@@ -249,16 +301,21 @@ class RoundController:
         self.last_foods_dispensed = []
         stock = self.stock.remaining()
         forced, self._forced_grid = self._forced_grid, None
-        if forced is not None and is_payable(forced, stock):
+        rules = self._win_rules()
+        if forced is not None and is_payable(forced, stock, **rules):
             self.grid = forced
         else:
             self.grid = generate_grid(
-                self.win_rate, rng=self.rng, foods=self.stock.foods, stock=stock
+                self.win_rate,
+                rng=self.rng,
+                foods=self.stock.foods,
+                stock=stock,
+                **rules,
             )
         self.state = "spinning"
         self._spin_columns()
 
-        wins = detect_wins(self.grid)
+        wins = detect_wins(self.grid, **rules)
         self.last_winning_lines = wins
         if wins:
             self._handle_win(wins)

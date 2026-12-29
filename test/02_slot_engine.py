@@ -89,6 +89,11 @@ def main() -> int:
     )
     check("anti diagonal is not a win", detect_wins(anti) == [], str(detect_wins(anti)))
 
+    diag_on = detect_wins(diag, diagonal=True)
+    check("main diagonal wins when enabled", any(w["kind"] == "diag" and w["index"] == 0 for w in diag_on), str(diag_on))
+    anti_on = detect_wins(anti, diagonal=True)
+    check("anti diagonal wins when enabled", any(w["kind"] == "diag" and w["index"] == 1 for w in anti_on), str(anti_on))
+
     # A row and a column of different foods cannot both win: they share a cell.
     # Two rows of different foods is a valid multi-line, multi-food grid.
     multi = _grid(
@@ -103,6 +108,15 @@ def main() -> int:
     check("multi row peanuts", ("row", 0, "peanuts") in kinds, str(wins))
     check("multi row grapes", ("row", 1, "grapes") in kinds, str(wins))
     check("multi two foods", {w["food"] for w in wins} == {"peanuts", "grapes"}, str(wins))
+    check("row ignored when horizontal off", detect_wins(multi, horizontal=False, vertical=False) == [])
+
+    rng = random.Random(5)
+    diag_misses = 0
+    for _ in range(20):
+        grid = generate_grid(100, rng=rng, vertical=False, horizontal=False, diagonal=True)
+        if not detect_wins(grid, vertical=False, horizontal=False, diagonal=True):
+            diag_misses += 1
+    check("diagonal-only win_rate 100 always wins", diag_misses == 0, f"misses={diag_misses}")
 
     rng = random.Random(1)
     zero_wins = 0

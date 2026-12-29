@@ -52,7 +52,12 @@ void main() {
 
     await openTab(tester, 'Settings');
     expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
-    expect(find.text('Win rate: 75'), findsOneWidget);
+    expect(
+      find.text(
+        'No machine address is saved. Enter it on the Live view first.',
+      ),
+      findsOneWidget,
+    );
 
     await openTab(tester, 'Live');
     expect(find.widgetWithText(AppBar, 'Live view'), findsOneWidget);
