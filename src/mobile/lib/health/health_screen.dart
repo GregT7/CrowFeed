@@ -6,10 +6,13 @@ import 'parts_health.dart';
 
 /// Story US-L13 in `spec/stories.md`.
 class HealthScreen extends StatefulWidget {
-  const HealthScreen({super.key, this.loadParts});
+  const HealthScreen({super.key, this.loadParts, this.onFilterLogs});
 
   /// Test hook. The running app uses [fetchPartsHealth].
   final Future<PartsReport> Function(Uri machine)? loadParts;
+
+  /// Opens the logs list filtered to this part.
+  final void Function(String part)? onFilterLogs;
 
   @override
   State<HealthScreen> createState() => _HealthScreenState();
@@ -66,9 +69,18 @@ class _HealthScreenState extends State<HealthScreen> {
         _machine = machine;
         _report = null;
         _loading = false;
-        _error = "Can't reach the machine. Tap a part to try again.";
+        _error = "Can't reach the machine. Tap here to try again.";
       });
     }
+  }
+
+  void _onPartTap(PartHealth part) {
+    final filter = widget.onFilterLogs;
+    if (filter != null) {
+      filter(part.name);
+      return;
+    }
+    _reload();
   }
 
   @override
@@ -112,6 +124,10 @@ class _HealthScreenState extends State<HealthScreen> {
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Text('Tap a part icon to filter logs.'),
+        ),
         for (final part in parts)
           ListTile(
             key: Key('health-${part.name}'),
@@ -121,7 +137,7 @@ class _HealthScreenState extends State<HealthScreen> {
             ),
             title: Text(part.name),
             subtitle: Text(part.detail),
-            onTap: _reload,
+            onTap: () => _onPartTap(part),
           ),
       ],
     );

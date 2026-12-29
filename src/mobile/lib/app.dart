@@ -37,26 +37,55 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  static const _tabs = <({String label, IconData icon, Widget screen})>[
-    (label: 'Live', icon: Icons.videocam, screen: LiveViewScreen()),
-    (label: 'Recordings', icon: Icons.folder, screen: RecordingsScreen()),
-    (label: 'Logs', icon: Icons.list_alt, screen: LogsScreen()),
-    (label: 'Health', icon: Icons.health_and_safety, screen: HealthScreen()),
-    (label: 'Settings', icon: Icons.settings, screen: SettingsScreen()),
-  ];
-
   int _selected = 0;
+  String? _logsPart;
+
+  void _filterLogs(String part) {
+    setState(() {
+      _logsPart = part;
+      _selected = 2;
+    });
+  }
+
+  void _clearLogsFilter() {
+    setState(() => _logsPart = null);
+  }
+
+  Widget _screen() {
+    switch (_selected) {
+      case 1:
+        return const RecordingsScreen();
+      case 2:
+        return LogsScreen(
+          key: ValueKey(_logsPart ?? ''),
+          partFilter: _logsPart,
+          onClearFilter: _logsPart == null ? null : _clearLogsFilter,
+        );
+      case 3:
+        return HealthScreen(onFilterLogs: _filterLogs);
+      case 4:
+        return const SettingsScreen();
+      default:
+        return const LiveViewScreen();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: _tabs[_selected].screen,
+      body: _screen(),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selected,
         onDestinationSelected: (index) => setState(() => _selected = index),
-        destinations: [
-          for (final tab in _tabs)
-            NavigationDestination(icon: Icon(tab.icon), label: tab.label),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.videocam), label: 'Live'),
+          NavigationDestination(icon: Icon(Icons.folder), label: 'Recordings'),
+          NavigationDestination(icon: Icon(Icons.list_alt), label: 'Logs'),
+          NavigationDestination(
+            icon: Icon(Icons.health_and_safety),
+            label: 'Health',
+          ),
+          NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
         ],
       ),
     );

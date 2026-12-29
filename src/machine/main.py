@@ -180,6 +180,7 @@ class CrowFeedApp:
             camera=self.hardware.camera,
             mic=self.hardware.mic,
             hardware=self.hardware,
+            log_path=self.log.path if self.log is not None else _log_path(self.config),
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))

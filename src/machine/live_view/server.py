@@ -7,8 +7,9 @@ import threading
 import time
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, render_template
+from flask import Flask, Response, jsonify, render_template, request
 
+from live_view.logs import query_events, resolve_log_path, write_health_events
 from live_view.parts import check_parts
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -139,7 +140,7 @@ def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
     return header + payload
 
 
-def create_app(camera, mic, hardware=None) -> Flask:
+def create_app(camera, mic, hardware=None, log_path=None) -> Flask:
     """Serve this camera and mic. shutdown_app() closes both."""
     hub = LiveHub(camera, mic)
     hub.start()
@@ -151,6 +152,7 @@ def create_app(camera, mic, hardware=None) -> Flask:
     )
     app.config["CROWFEED_HUB"] = hub
     app.config["CROWFEED_HARDWARE"] = hardware
+    app.config["CROWFEED_LOG_PATH"] = resolve_log_path(log_path) if log_path else None
 
     @app.route("/")
     def index():
@@ -162,7 +164,32 @@ def create_app(camera, mic, hardware=None) -> Flask:
 
     @app.route("/health/parts")
     def health_parts():
-        return jsonify(check_parts(hub, app.config.get("CROWFEED_HARDWARE")))
+        report = check_parts(hub, app.config.get("CROWFEED_HARDWARE"))
+        path = app.config.get("CROWFEED_LOG_PATH")
+        if path is not None:
+            write_health_events(path, report.get("parts") or [])
+        else:
+            for item in report.get("parts") or []:
+                mark = "ok" if item.get("ok") else "FAIL"
+                print(
+                    f"health {item.get('name')}: {mark} {item.get('detail') or ''}".rstrip(),
+                    flush=True,
+                )
+        return jsonify(report)
+
+    @app.route("/logs")
+    def logs():
+        part = (request.args.get("part") or "").strip() or None
+        limit_raw = request.args.get("limit")
+        limit = 200
+        if limit_raw not in (None, ""):
+            try:
+                limit = int(limit_raw)
+            except ValueError:
+                return jsonify({"ok": False, "error": "limit must be an integer"}), 400
+        path = app.config.get("CROWFEED_LOG_PATH")
+        events = query_events(path, part=part, limit=limit)
+        return jsonify({"ok": True, "part": part or "", "events": events})
 
     @app.route("/sync")
     def sync():
