@@ -109,9 +109,11 @@ The mic path must stay off GPIO 18/19/21.
 ## 7. GPIO
 
 - Arcade button switch: GPIO 17 to GND, internal pull-up (`button_gpio` in `config.json`)
-- Servo PWM: GPIO 12 (`servo_gpio`) so I2S pins 18/19/21 stay free
+- Four hopper-gate servo PWM pins in `servo_gpio`: peanuts 12, blueberries 13, grapes 16, mealworms 20. Keep I2S pins 18/19/21 free
 - Button LED power comes from the separate 5V rail, not the Pi 5V pins
-- Servo 5V also comes from that separate rail, with common ground
+- All four servo 5V leads come from that separate 18W rail, with common ground. Never Pi 5V
+- Move only one servo at a time. 18W USB is 3.6A at 5V; one LFD-01M stall is up to 1.1A
+- Each `dispense(food)` fills that hopper's metering pocket, dumps it to the open crow tray, then returns the pocket. The crow tray has no fifth door servo
 
 ## 8. Config
 
@@ -157,7 +159,7 @@ Stop the slot app first if it is running, because the checker and the smoke test
 sudo systemctl stop crowfeed.service
 ```
 
-Check one part at a time during bring-up. This script moves the servo and waits for a button press:
+Check one part at a time during bring-up. This script moves each hopper-gate servo, or the bank one food at a time, and waits for a button press:
 
 ```bash
 python3 test/12_pi_parts.py
@@ -171,4 +173,4 @@ Then run the all-at-once smoke test:
 python3 test/11_pi_smoke.py
 ```
 
-The smoke test constructs the real button, servo, display, audio, camera, and mic, shows idle, grabs one camera frame and one mic chunk, and polls the button once. It does not move the servo or wait for a button press. Off-Pi both scripts skip and exit 0.
+The smoke test constructs the real button, servo bank, display, audio, camera, and mic, shows idle, grabs one camera frame and one mic chunk, and polls the button once. It does not move the servos or wait for a button press. Off-Pi both scripts skip and exit 0.

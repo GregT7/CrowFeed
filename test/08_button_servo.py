@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "src" / "machine"))
 
 from hardware import create_hardware  # noqa: E402
 from mocks.button_servo import MockButton, MockServo  # noqa: E402
-from pi.button_servo import PiButton, PiServo  # noqa: E402
+from pi.button_servo import PiButton, PiServo, PiServoBank, servo_gpio_map  # noqa: E402
 from config import load_config  # noqa: E402
 
 
@@ -70,9 +70,15 @@ def main() -> int:
         str(pi_button_error),
     )
 
+    pins = servo_gpio_map(cfg)
+    check("peanuts servo gpio", pins["peanuts"] == 12, str(pins))
+    check("blueberries servo gpio", pins["blueberries"] == 13, str(pins))
+    check("grapes servo gpio", pins["grapes"] == 16, str(pins))
+    check("mealworms servo gpio", pins["mealworms"] == 20, str(pins))
+
     pi_servo_error = None
     try:
-        PiServo(gpio=cfg["servo_gpio"])
+        PiServo(gpio=pins["peanuts"])
     except RuntimeError as exc:
         pi_servo_error = str(exc)
     except Exception as exc:  # pragma: no cover
@@ -81,6 +87,19 @@ def main() -> int:
         "PiServo missing gpiozero is clear",
         pi_servo_error is not None and "gpiozero" in pi_servo_error.lower(),
         str(pi_servo_error),
+    )
+
+    pi_bank_error = None
+    try:
+        PiServoBank(gpio_by_food=pins)
+    except RuntimeError as exc:
+        pi_bank_error = str(exc)
+    except Exception as exc:  # pragma: no cover
+        pi_bank_error = f"unexpected {type(exc).__name__}: {exc}"
+    check(
+        "PiServoBank missing gpiozero is clear",
+        pi_bank_error is not None and "gpiozero" in pi_bank_error.lower(),
+        str(pi_bank_error),
     )
 
     if failures:

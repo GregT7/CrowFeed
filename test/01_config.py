@@ -20,7 +20,12 @@ REQUIRED_KEYS = {
     "starting_stock": 10,
     "foods": ["peanuts", "blueberries", "grapes", "mealworms"],
     "button_gpio": 17,
-    "servo_gpio": 12,
+    "servo_gpio": {
+        "peanuts": 12,
+        "blueberries": 13,
+        "grapes": 16,
+        "mealworms": 20,
+    },
     "display_width": 1024,
     "display_height": 600,
     "flask_host": "0.0.0.0",

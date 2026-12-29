@@ -8,6 +8,19 @@ from __future__ import annotations
 
 import time
 
+# One LFD-01M-class servo per food. Keep button 17 and I2S 18/19/21 free.
+DEFAULT_SERVO_GPIO = {
+    "peanuts": 12,
+    "blueberries": 13,
+    "grapes": 16,
+    "mealworms": 20,
+}
+
+# Pocket cycle: rest/fill under the hopper, dump to the crow tray, return.
+FILL_VALUE = -1
+DUMP_VALUE = 1
+MOVE_S = 0.45
+
 
 def _import_gpiozero():
     try:
@@ -19,6 +32,19 @@ def _import_gpiozero():
             "On Windows, run with --mock instead."
         ) from exc
     return gpiozero
+
+
+def servo_gpio_map(config: dict | None = None) -> dict[str, int]:
+    """Return food -> PWM GPIO. Missing foods keep the CRFD-7 defaults."""
+    mapped = dict(DEFAULT_SERVO_GPIO)
+    raw = None if config is None else config.get("servo_gpio")
+    if isinstance(raw, dict):
+        for food, default in DEFAULT_SERVO_GPIO.items():
+            if food in raw:
+                mapped[food] = int(raw[food])
+            else:
+                mapped[food] = default
+    return mapped
 
 
 class PiButton:
@@ -41,28 +67,59 @@ class PiButton:
 
 
 class PiServo:
-    """One-servo MVP: dispense(food) pulses the owned LFD-01M on PWM GPIO."""
+    """One hopper-gate LFD-01M: fill pocket, dump to the tray, return to fill."""
 
     def __init__(self, gpio: int = 12):
         gpiozero = _import_gpiozero()
         self._servo = gpiozero.Servo(gpio)
         self.gpio = gpio
+        self._servo.value = FILL_VALUE
 
     def dispense(self, food: str) -> bool:
-        # food is accepted so a later multi-servo indexer can branch on it.
+        # food is accepted so the bank and mocks share one dispense(food) call.
         del food
         try:
-            self._servo.max()
-            time.sleep(0.45)
-            self._servo.min()
-            time.sleep(0.45)
-            self._servo.mid()
+            self._servo.value = FILL_VALUE
+            time.sleep(MOVE_S)
+            self._servo.value = DUMP_VALUE
+            time.sleep(MOVE_S)
+            self._servo.value = FILL_VALUE
+            time.sleep(MOVE_S)
             return True
         except Exception:
             return False
 
     def close(self) -> None:
         try:
-            self._servo.mid()
+            self._servo.value = FILL_VALUE
         finally:
             self._servo.close()
+
+
+class PiServoBank:
+    """Four hopper-gate servos. dispense(food) moves only that food's servo."""
+
+    def __init__(self, gpio_by_food: dict | None = None):
+        pins = servo_gpio_map({"servo_gpio": gpio_by_food} if gpio_by_food else None)
+        self.gpio_by_food = pins
+        self._servos: dict[str, PiServo] = {}
+        try:
+            for food, gpio in pins.items():
+                self._servos[food] = PiServo(gpio=gpio)
+        except Exception:
+            self.close()
+            raise
+
+    def dispense(self, food: str) -> bool:
+        servo = self._servos.get(food)
+        if servo is None:
+            return False
+        return servo.dispense(food)
+
+    def close(self) -> None:
+        while self._servos:
+            _food, servo = self._servos.popitem()
+            try:
+                servo.close()
+            except Exception:
+                pass
