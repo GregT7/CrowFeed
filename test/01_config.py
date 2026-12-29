@@ -31,6 +31,7 @@ REQUIRED_KEYS = {
     "flask_host": "0.0.0.0",
     "flask_port": 5000,
     "log_path": "logs/events.jsonl",
+    "db_path": "data/crowfeed.sqlite",
     "spin_ms": 7000,
     "column_stop_gap_ms": 2000,
     "result_pause_ms": 2000,

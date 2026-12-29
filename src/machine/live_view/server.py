@@ -177,7 +177,7 @@ def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
     return header + payload
 
 
-def create_app(camera, mic, recordings_dir=None, log_path=None) -> Flask:
+def create_app(camera, mic, recordings_dir=None, log_path=None, store=None) -> Flask:
     """Serve this camera and mic. shutdown_app() closes both."""
     hub = LiveHub(camera, mic)
     hub.start()
@@ -201,6 +201,7 @@ def create_app(camera, mic, recordings_dir=None, log_path=None) -> Flask:
     )
     app.config["CROWFEED_HUB"] = hub
     app.config["CROWFEED_RECORDER"] = recorder
+    app.config["CROWFEED_STORE"] = store
 
     @app.route("/")
     def index():
@@ -236,6 +237,46 @@ def create_app(camera, mic, recordings_dir=None, log_path=None) -> Flask:
             generate(),
             mimetype=f"multipart/x-mixed-replace; boundary={MJPEG_BOUNDARY}",
             headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"},
+        )
+
+    @app.route("/logs")
+    def logs():
+        store = app.config.get("CROWFEED_STORE")
+        event_type = (request.args.get("event_type") or request.args.get("type") or "").strip() or None
+        text = (request.args.get("text") or request.args.get("q") or "").strip() or None
+        since = (request.args.get("since") or "").strip() or None
+        limit_raw = request.args.get("limit")
+        limit = None
+        if limit_raw not in (None, ""):
+            try:
+                limit = int(limit_raw)
+            except ValueError:
+                return jsonify({"ok": False, "error": "limit must be an integer"}), 400
+        events = []
+        if store is not None:
+            events = store.query_events(
+                event_type=event_type,
+                text=text,
+                since=since,
+                limit=limit,
+            )
+        return jsonify({"ok": True, "events": events})
+
+    @app.route("/logs/stats")
+    def logs_stats():
+        store = app.config.get("CROWFEED_STORE")
+        sample = store.latest_stats() if store is not None else None
+        if sample is None:
+            from store.stats import read_stats
+
+            sample = read_stats()
+        return jsonify(
+            {
+                "ok": True,
+                "timestamp": sample.get("timestamp"),
+                "temperature_c": sample.get("temperature_c"),
+                "free_memory_bytes": sample.get("free_memory_bytes"),
+            }
         )
 
     @app.route("/audio")

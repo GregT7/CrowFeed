@@ -23,6 +23,7 @@ TESTS = [
     "09_flask.py",
     "10_full_mock_session.py",
     "13_recordings.py",
+    "13_sqlite_logs.py",
 ]
 
 

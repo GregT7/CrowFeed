@@ -18,6 +18,8 @@ from slot_game.log import EventLog
 from slot_game.round import RoundController
 from slot_game.slot import FOODS, force_grid
 from slot_game.stock import Stock
+from store.sqlite_store import Store
+from store.stats import StatsSampler
 
 
 def parse_force_grid(text: str):
@@ -120,6 +122,19 @@ def _log_path(config: dict) -> Path:
     return REPO_ROOT / raw
 
 
+def _db_path(config: dict, log_path: Path) -> Path:
+    configured_log = Path(str(config.get("log_path", "logs/events.jsonl")))
+    raw = config.get("db_path")
+    # Bench tests point log_path at a temp file. Keep SQLite beside that log
+    # unless the caller also passed an absolute db_path.
+    if configured_log.is_absolute() and (not raw or not Path(str(raw)).is_absolute()):
+        return log_path.parent / "crowfeed.sqlite"
+    if raw:
+        path = Path(str(raw))
+        return path if path.is_absolute() else REPO_ROOT / path
+    return REPO_ROOT / "data" / "crowfeed.sqlite"
+
+
 class CrowFeedApp:
     """Owns the devices, the round controller, and the optional live view server."""
 
@@ -140,6 +155,8 @@ class CrowFeedApp:
         self.hardware = None
         self.controller = None
         self.log = None
+        self.store = None
+        self.stats = None
         self.flask_app = None
         self._http_server = None
         self._http_thread = None
@@ -155,7 +172,16 @@ class CrowFeedApp:
             cutoff=int(self.config.get("total_reward_cutoff", 40)),
             foods=self.config.get("foods") or FOODS,
         )
-        self.log = EventLog(_log_path(self.config))
+        log_path = _log_path(self.config)
+        self.store = Store(_db_path(self.config, log_path))
+        self.log = EventLog(log_path, store=self.store)
+        mock_stats = True if self.mock else None
+        self.stats = StatsSampler(
+            self.store,
+            interval_s=float(self.config.get("stats_interval_s", 5)),
+            mock=mock_stats,
+        )
+        self.stats.start()
         self.controller = RoundController(
             self.config,
             stock=stock,
@@ -181,6 +207,7 @@ class CrowFeedApp:
             mic=self.hardware.mic,
             recordings_dir=REPO_ROOT / "recordings",
             log_path=_log_path(self.config),
+            store=self.store,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))
@@ -244,6 +271,12 @@ class CrowFeedApp:
             except Exception:
                 pass
             self.flask_app = None
+        if self.stats is not None:
+            try:
+                self.stats.close()
+            except Exception:
+                pass
+            self.stats = None
         if self.controller is not None:
             try:
                 self.controller.close()
@@ -258,6 +291,12 @@ class CrowFeedApp:
                         closer()
                     except Exception:
                         pass
+        if self.store is not None:
+            try:
+                self.store.close()
+            except Exception:
+                pass
+            self.store = None
         if self.hardware is not None and not self.enable_flask:
             for name in ("camera", "mic"):
                 closer = getattr(getattr(self.hardware, name, None), "close", None)

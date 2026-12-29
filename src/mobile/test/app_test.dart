@@ -37,7 +37,9 @@ void main() {
 
     await openTab(tester, 'Logs');
     expect(find.widgetWithText(AppBar, 'Logs'), findsOneWidget);
-    expect(find.textContaining('Win: peanuts'), findsOneWidget);
+    expect(find.text('Not built yet'), findsNothing);
+    expect(find.text('Temperature: —'), findsOneWidget);
+    expect(find.text('Apply filters'), findsOneWidget);
 
     await openTab(tester, 'Health');
     expect(find.widgetWithText(AppBar, 'Health'), findsOneWidget);
