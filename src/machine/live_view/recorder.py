@@ -8,6 +8,7 @@ import shutil
 import struct
 import threading
 import time
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -17,6 +18,8 @@ STILL_NAME = "still.jpg"
 CAMERA_NAME = "camera.avi"
 MIC_NAME = "mic.wav"
 LOGS_NAME = "logs.jsonl"
+EXPORT_NAME = "combined.zip"
+EXPORT_SOURCES = ("camera", "mic", "logs")
 GAPS = ("speaker", "screen")
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,79}$")
@@ -87,7 +90,79 @@ def file_kind(name: str) -> str:
         return "audio"
     if lower.endswith((".jsonl", ".log", ".txt")):
         return "logs"
+    if lower.endswith(".zip"):
+        return "export"
     return "file"
+
+
+def avi_frame_index(path: Path) -> list[tuple[int, int]]:
+    """Byte offset and JPEG size of each MJPEG frame in a CrowFeed AVI."""
+    data = Path(path).read_bytes()
+    movi = data.find(b"movi")
+    if movi < 0:
+        return []
+    pos = movi + 4
+    frames: list[tuple[int, int]] = []
+    while pos + 8 <= len(data):
+        fourcc = data[pos : pos + 4]
+        size = struct.unpack("<I", data[pos + 4 : pos + 8])[0]
+        if fourcc == b"idx1" or fourcc == b"RIFF":
+            break
+        payload = pos + 8
+        if fourcc in (b"00dc", b"00db"):
+            frames.append((payload, size))
+        padded = size + (size % 2)
+        if padded < 0 or payload + padded > len(data) + 1:
+            break
+        pos = payload + padded
+    return frames
+
+
+def read_avi_frame(path: Path, index: int) -> bytes:
+    frames = avi_frame_index(path)
+    if index < 0 or index >= len(frames):
+        raise RecordingError("frame not found", 404)
+    offset, size = frames[index]
+    with Path(path).open("rb") as handle:
+        handle.seek(offset)
+        jpeg = handle.read(size)
+    if len(jpeg) < 2 or jpeg[:2] != b"\xff\xd8":
+        raise RecordingError("frame not found", 404)
+    return jpeg
+
+
+def read_wav(path: Path) -> dict:
+    """PCM WAV fields used for playback."""
+    data = Path(path).read_bytes()
+    if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise RecordingError("not a wav file", 400)
+    pos = 12
+    fmt = None
+    pcm = b""
+    while pos + 8 <= len(data):
+        chunk = data[pos : pos + 4]
+        size = struct.unpack("<I", data[pos + 4 : pos + 8])[0]
+        body = data[pos + 8 : pos + 8 + size]
+        if chunk == b"fmt " and len(body) >= 16:
+            audio_format, channels, sample_rate, _byte_rate, _align, bits = struct.unpack(
+                "<HHIIHH", body[:16]
+            )
+            fmt = {
+                "audio_format": int(audio_format),
+                "channels": int(channels),
+                "sample_rate": int(sample_rate),
+                "sample_width": max(int(bits) // 8, 1),
+            }
+        elif chunk == b"data":
+            pcm = body
+        pos += 8 + size + (size % 2)
+    if fmt is None:
+        raise RecordingError("wav fmt missing", 400)
+    duration = 0.0
+    frame_bytes = fmt["channels"] * fmt["sample_width"]
+    if frame_bytes and fmt["sample_rate"]:
+        duration = (len(pcm) / frame_bytes) / float(fmt["sample_rate"])
+    return {**fmt, "pcm_bytes": len(pcm), "duration": duration}
 
 
 class MjpegAviWriter:
@@ -468,6 +543,152 @@ class Recorder:
         if fallback.is_file():
             return fallback
         raise RecordingError("preview not found", 404)
+
+    def playback_info(self, folder: str) -> dict:
+        directory = self._ready_folder(folder)
+        meta = self._read_meta(directory)
+        sources = self._source_files(directory, meta)
+        camera = sources.get("camera")
+        mic = sources.get("mic")
+        logs = sources.get("logs")
+        fps = float(meta.get("fps") or self.fps or 8.0)
+        frame_count = 0
+        width = int(meta.get("width") or self.width)
+        height = int(meta.get("height") or self.height)
+        if camera is not None:
+            frames = avi_frame_index(directory / camera)
+            frame_count = len(frames)
+            if frames:
+                jpeg = read_avi_frame(directory / camera, 0)
+                width, height = jpeg_size(jpeg)
+        audio = {
+            "sample_rate": int(meta.get("sample_rate") or self.sample_rate),
+            "channels": int(meta.get("channels") or self.channels),
+            "sample_width": int(meta.get("sample_width") or self.sample_width),
+            "duration": 0.0,
+            "pcm_bytes": 0,
+        }
+        if mic is not None:
+            try:
+                wav = read_wav(directory / mic)
+                audio.update(
+                    {
+                        "sample_rate": wav["sample_rate"],
+                        "channels": wav["channels"],
+                        "sample_width": wav["sample_width"],
+                        "duration": wav["duration"],
+                        "pcm_bytes": wav["pcm_bytes"],
+                    }
+                )
+            except RecordingError:
+                mic = None
+        video_duration = (frame_count / fps) if fps else 0.0
+        return {
+            "ok": True,
+            "folder": directory.name,
+            "fps": fps,
+            "frame_count": frame_count,
+            "width": width,
+            "height": height,
+            "duration": max(video_duration, float(audio.get("duration") or 0.0)),
+            "video_start": float(meta.get("video_start") or 0.0),
+            "audio_start": float(meta.get("audio_start") or 0.0),
+            "camera": camera,
+            "mic": mic,
+            "logs": logs,
+            "has_video": camera is not None and frame_count > 0,
+            "has_audio": mic is not None and int(audio.get("pcm_bytes") or 0) > 0,
+            **audio,
+        }
+
+    def playback_frame(self, folder: str, index: int) -> bytes:
+        directory = self._ready_folder(folder)
+        meta = self._read_meta(directory)
+        camera = self._source_files(directory, meta).get("camera")
+        if camera is None:
+            raise RecordingError("camera recording not found", 404)
+        return read_avi_frame(directory / camera, int(index))
+
+    def export_combined(self, folder: str, sources) -> dict:
+        directory = self._ready_folder(folder)
+        chosen = self._export_sources(sources)
+        meta = self._read_meta(directory)
+        available = self._source_files(directory, meta)
+        packed = []
+        dest = directory / EXPORT_NAME
+        with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for source in chosen:
+                name = available.get(source)
+                if not name:
+                    raise RecordingError(f"{source} not found", 404)
+                archive.write(directory / name, arcname=name)
+                packed.append({"source": source, "file": name})
+        meta["updated"] = utc_now()
+        meta["export"] = {"file": EXPORT_NAME, "sources": chosen}
+        self._write_meta(directory, meta)
+        return {
+            "ok": True,
+            "folder": directory.name,
+            "file": EXPORT_NAME,
+            "sources": chosen,
+            "files": packed,
+            "size": dest.stat().st_size,
+        }
+
+    def export_path(self, folder: str) -> Path:
+        directory = self._folder_path(folder)
+        path = directory / EXPORT_NAME
+        if not path.is_file():
+            raise RecordingError("export not found", 404)
+        return path
+
+    def _ready_folder(self, folder: str) -> Path:
+        directory = self._folder_path(folder)
+        with self._lock:
+            if self._active and self._folder is not None and self._folder.resolve() == directory.resolve():
+                raise RecordingError("recording still in progress", 409)
+        return directory
+
+    def _export_sources(self, sources) -> list[str]:
+        if sources is None:
+            chosen = list(EXPORT_SOURCES)
+        elif isinstance(sources, str):
+            chosen = [sources]
+        elif isinstance(sources, (list, tuple)):
+            chosen = [str(item) for item in sources]
+        else:
+            raise RecordingError("invalid sources")
+        cleaned = []
+        for item in chosen:
+            name = str(item or "").strip().lower()
+            if name not in EXPORT_SOURCES:
+                raise RecordingError("invalid sources")
+            if name not in cleaned:
+                cleaned.append(name)
+        if not cleaned:
+            raise RecordingError("choose at least one source")
+        return cleaned
+
+    def _source_files(self, directory: Path, meta: dict) -> dict:
+        mapped = dict(meta.get("files") or {})
+        found = {}
+        defaults = {"camera": CAMERA_NAME, "mic": MIC_NAME, "logs": LOGS_NAME}
+        kinds = {"camera": "video", "mic": "audio", "logs": "logs"}
+        for source, default in defaults.items():
+            candidate = mapped.get(source) or default
+            try:
+                candidate = safe_name(str(candidate))
+            except RecordingError:
+                candidate = default
+            path = directory / candidate
+            if path.is_file():
+                found[source] = candidate
+                continue
+            for child in sorted(directory.iterdir(), key=lambda item: item.name.lower()):
+                if child.is_file() and file_kind(child.name) == kinds[source]:
+                    found[source] = child.name
+                    break
+        return found
 
     def _finish_locked(self) -> None:
         self._active = False

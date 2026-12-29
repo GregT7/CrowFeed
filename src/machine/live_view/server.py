@@ -333,6 +333,86 @@ def create_app(camera, mic, recordings_dir=None, log_path=None) -> Flask:
             return _recording_error(exc)
         return send_file(path, max_age=0, as_attachment=False, download_name=path.name)
 
+    @app.route("/recordings/<folder>/playback")
+    def recordings_playback(folder):
+        try:
+            return jsonify(recorder.playback_info(folder))
+        except RecordingError as exc:
+            return _recording_error(exc)
+
+    @app.route("/recordings/<folder>/playback/frame/<int:index>")
+    def recordings_playback_frame(folder, index):
+        try:
+            jpeg = recorder.playback_frame(folder, index)
+        except RecordingError as exc:
+            return _recording_error(exc)
+        return Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-cache"})
+
+    @app.route("/recordings/<folder>/playback/video")
+    def recordings_playback_video(folder):
+        try:
+            info = recorder.playback_info(folder)
+        except RecordingError as exc:
+            return _recording_error(exc)
+        fps = max(float(info.get("fps") or 8.0), 1.0)
+        frame_count = int(info.get("frame_count") or 0)
+
+        def generate():
+            for index in range(frame_count):
+                try:
+                    jpeg = recorder.playback_frame(folder, index)
+                except RecordingError:
+                    break
+                header = (
+                    f"--{MJPEG_BOUNDARY}\r\n"
+                    "Content-Type: image/jpeg\r\n"
+                    f"Content-Length: {len(jpeg)}\r\n"
+                    f"X-Frame: {index}\r\n"
+                    "\r\n"
+                ).encode("ascii")
+                yield header + jpeg + b"\r\n"
+                time.sleep(1.0 / fps)
+
+        return Response(
+            generate(),
+            mimetype=f"multipart/x-mixed-replace; boundary={MJPEG_BOUNDARY}",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"},
+        )
+
+    @app.route("/recordings/<folder>/playback/audio")
+    def recordings_playback_audio(folder):
+        try:
+            info = recorder.playback_info(folder)
+            mic = info.get("mic")
+            if not mic:
+                raise RecordingError("mic recording not found", 404)
+            path = recorder.file_path(folder, mic)
+        except RecordingError as exc:
+            return _recording_error(exc)
+        return send_file(path, mimetype="audio/wav", max_age=0, as_attachment=False, download_name=path.name)
+
+    @app.route("/recordings/export", methods=["POST"])
+    def recordings_export():
+        body = _json_body()
+        try:
+            return jsonify(recorder.export_combined(body.get("folder", ""), body.get("sources")))
+        except RecordingError as exc:
+            return _recording_error(exc)
+
+    @app.route("/recordings/<folder>/export")
+    def recordings_export_file(folder):
+        try:
+            path = recorder.export_path(folder)
+        except RecordingError as exc:
+            return _recording_error(exc)
+        return send_file(
+            path,
+            mimetype="application/zip",
+            max_age=0,
+            as_attachment=True,
+            download_name=path.name,
+        )
+
     @app.teardown_appcontext
     def _teardown(_exc):
         return None

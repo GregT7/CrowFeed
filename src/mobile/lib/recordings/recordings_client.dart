@@ -40,6 +40,38 @@ class RecordingsClient {
     });
   }
 
+  Future<PlaybackInfo> playback(String folder) async {
+    final payload = await _json(
+      'GET',
+      '/recordings/${Uri.encodeComponent(folder)}/playback',
+    );
+    return PlaybackInfo.fromJson(payload);
+  }
+
+  Future<Uint8List> playbackFrame(String folder, int index) {
+    return _bytes(
+      '/recordings/${Uri.encodeComponent(folder)}/playback/frame/$index',
+    );
+  }
+
+  Future<Uint8List> playbackAudio(String folder) {
+    return _bytes(
+      '/recordings/${Uri.encodeComponent(folder)}/playback/audio',
+    );
+  }
+
+  Future<ExportResult> exportCombined(String folder, List<String> sources) async {
+    final payload = await _json('POST', '/recordings/export', {
+      'folder': folder,
+      'sources': sources,
+    });
+    return ExportResult.fromJson(payload);
+  }
+
+  Future<Uint8List> fetchExport(String folder) {
+    return _bytes('/recordings/${Uri.encodeComponent(folder)}/export');
+  }
+
   Future<Uint8List> preview(String folder, [String? file]) async {
     final path = file == null
         ? '/recordings/${Uri.encodeComponent(folder)}/preview'
@@ -56,7 +88,7 @@ class RecordingsClient {
   Future<Map<String, dynamic>> _json(
     String method,
     String path, [
-    Map<String, String>? body,
+    Map<String, dynamic>? body,
   ]) async {
     final request = await _client.openUrl(method, machine.resolve(path));
     if (body != null) {
@@ -79,7 +111,7 @@ class RecordingsClient {
 
   Future<Uint8List> _bytes(String path) async {
     final request = await _client.getUrl(machine.resolve(path));
-    final response = await request.close().timeout(const Duration(seconds: 8));
+    final response = await request.close().timeout(const Duration(seconds: 20));
     final builder = BytesBuilder(copy: false);
     await for (final chunk in response) {
       builder.add(chunk);
@@ -164,6 +196,84 @@ class RecordingFile {
     return RecordingFile(
       name: json['name'] as String? ?? '',
       kind: json['kind'] as String? ?? 'file',
+      size: (json['size'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class PlaybackInfo {
+  PlaybackInfo({
+    required this.folder,
+    required this.fps,
+    required this.frameCount,
+    required this.duration,
+    required this.sampleRate,
+    required this.channels,
+    required this.sampleWidth,
+    required this.videoStart,
+    required this.audioStart,
+    required this.hasVideo,
+    required this.hasAudio,
+    this.camera,
+    this.mic,
+    this.logs,
+  });
+
+  final String folder;
+  final double fps;
+  final int frameCount;
+  final double duration;
+  final int sampleRate;
+  final int channels;
+  final int sampleWidth;
+  final double videoStart;
+  final double audioStart;
+  final bool hasVideo;
+  final bool hasAudio;
+  final String? camera;
+  final String? mic;
+  final String? logs;
+
+  factory PlaybackInfo.fromJson(Map<String, dynamic> json) {
+    return PlaybackInfo(
+      folder: json['folder'] as String? ?? '',
+      fps: (json['fps'] as num?)?.toDouble() ?? 8,
+      frameCount: (json['frame_count'] as num?)?.toInt() ?? 0,
+      duration: (json['duration'] as num?)?.toDouble() ?? 0,
+      sampleRate: (json['sample_rate'] as num?)?.toInt() ?? 16000,
+      channels: (json['channels'] as num?)?.toInt() ?? 1,
+      sampleWidth: (json['sample_width'] as num?)?.toInt() ?? 2,
+      videoStart: (json['video_start'] as num?)?.toDouble() ?? 0,
+      audioStart: (json['audio_start'] as num?)?.toDouble() ?? 0,
+      hasVideo: json['has_video'] == true,
+      hasAudio: json['has_audio'] == true,
+      camera: json['camera'] as String?,
+      mic: json['mic'] as String?,
+      logs: json['logs'] as String?,
+    );
+  }
+}
+
+class ExportResult {
+  ExportResult({
+    required this.folder,
+    required this.file,
+    required this.sources,
+    required this.size,
+  });
+
+  final String folder;
+  final String file;
+  final List<String> sources;
+  final int size;
+
+  factory ExportResult.fromJson(Map<String, dynamic> json) {
+    return ExportResult(
+      folder: json['folder'] as String? ?? '',
+      file: json['file'] as String? ?? 'combined.zip',
+      sources: [
+        for (final item in json['sources'] as List? ?? const []) item.toString(),
+      ],
       size: (json['size'] as num?)?.toInt() ?? 0,
     );
   }

@@ -54,6 +54,51 @@ void main() {
         final body = jsonDecode(await utf8.decodeStream(request)) as Map;
         folders[0]['name'] = body['name'] as String;
         request.response.write(jsonEncode({'ok': true, 'folder': body['name']}));
+      } else if (path == '/recordings/rename_file') {
+        final body = jsonDecode(await utf8.decodeStream(request)) as Map;
+        request.response.write(
+          jsonEncode({'ok': true, 'folder': body['folder'], 'file': body['name']}),
+        );
+      } else if (path.endsWith('/playback')) {
+        request.response.write(
+          jsonEncode({
+            'ok': true,
+            'folder': 'renamed',
+            'fps': 8,
+            'frame_count': 1,
+            'duration': 0.1,
+            'sample_rate': 16000,
+            'channels': 1,
+            'sample_width': 2,
+            'video_start': 1.0,
+            'audio_start': 1.0,
+            'has_video': true,
+            'has_audio': true,
+            'camera': 'camera.avi',
+            'mic': 'mic.wav',
+            'logs': 'logs.jsonl',
+          }),
+        );
+      } else if (path.contains('/playback/frame/')) {
+        request.response.headers.contentType = ContentType('image', 'jpeg');
+        request.response.add(_jpeg);
+      } else if (path.endsWith('/playback/audio')) {
+        request.response.headers.contentType = ContentType('audio', 'wav');
+        request.response.add([0x52, 0x49, 0x46, 0x46]);
+      } else if (path == '/recordings/export') {
+        final body = jsonDecode(await utf8.decodeStream(request)) as Map;
+        request.response.write(
+          jsonEncode({
+            'ok': true,
+            'folder': body['folder'],
+            'file': 'combined.zip',
+            'sources': body['sources'],
+            'size': 4,
+          }),
+        );
+      } else if (path.endsWith('/export')) {
+        request.response.headers.contentType = ContentType('application', 'zip');
+        request.response.add([0x50, 0x4b, 0x03, 0x04]);
       } else if (path.endsWith('/preview')) {
         request.response.headers.contentType = ContentType('image', 'jpeg');
         request.response.add(_jpeg);
@@ -86,5 +131,17 @@ void main() {
     expect(list.folders.single.name, 'renamed');
 
     expect(await client.preview('renamed'), _jpeg);
+
+    await client.renameFile('renamed', 'mic.wav', 'room.wav');
+    final info = await client.playback('renamed');
+    expect(info.hasVideo, isTrue);
+    expect(info.mic, 'mic.wav');
+    expect(await client.playbackFrame('renamed', 0), _jpeg);
+    expect(await client.playbackAudio('renamed'), [0x52, 0x49, 0x46, 0x46]);
+
+    final exported = await client.exportCombined('renamed', ['camera', 'logs']);
+    expect(exported.file, 'combined.zip');
+    expect(exported.sources, ['camera', 'logs']);
+    expect(await client.fetchExport('renamed'), [0x50, 0x4b, 0x03, 0x04]);
   });
 }
