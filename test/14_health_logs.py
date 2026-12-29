@@ -119,6 +119,7 @@ def main() -> int:
             {
                 "backend": "mock",
                 "headless": True,
+                "lock_during_sound": False,
                 "start_ms": 20,
                 "end_ms": 20,
                 "roll_count_step_ms": 1,

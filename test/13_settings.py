@@ -119,6 +119,21 @@ def main() -> int:
             check("GET foods", body.get("foods") == ["peanuts", "blueberries", "grapes", "mealworms"], str(body))
             check("GET diagonal off", body.get("win_diagonal") is False, str(body))
             check("GET roll_limit", body.get("roll_limit") == 10, str(body))
+            check("settings exclude stock", "stock" not in body and "total_rewards" not in body, str(body))
+
+            starting = app.controller.stock.starting_stock
+            foods = ("peanuts", "blueberries", "grapes", "mealworms")
+            status, body = http_json(base + "/stock")
+            expected = {
+                "ok": True,
+                "stock": {food: starting for food in foods},
+                "starting_stock": starting,
+                "total_rewards": 0,
+            }
+            check("GET /stock", status == 200 and body == expected, str(body))
+            with app._lock:
+                app.controller.stock.apply_dispense("peanuts")
+                app.controller.stock.apply_dispense("blueberries")
 
             status, body = http_json(
                 base + "/settings",
@@ -149,6 +164,25 @@ def main() -> int:
             check("persisted diagonal", saved.get("win_diagonal") is True)
             check("persisted roll_limit", saved.get("roll_limit") == 7, str(saved.get("roll_limit")))
             check("kept flask_port", saved.get("flask_port") == 5000, str(saved.get("flask_port")))
+            check("stock not persisted", "stock" not in saved and "total_rewards" not in saved, str(saved))
+
+            status, body = http_json(base + "/stock")
+            expected["stock"]["peanuts"] = starting - 1
+            expected["total_rewards"] = 2
+            check("GET /stock after dispense", status == 200 and body == expected, str(body))
+
+            status, body = http_json(
+                base + "/settings",
+                method="PUT",
+                payload={"spin_ms": 3000, "display_width": 1280, "mute": True},
+            )
+            check("PUT machine settings", status == 200, str(body))
+            check("applied spin_ms", app.controller.spin_ms == 3000, str(app.controller.spin_ms))
+            check("applied mute", app.hardware.audio.muted is True)
+            saved = load_config(config_path)
+            check("persisted display_width", saved.get("display_width") == 1280, str(saved.get("display_width")))
+            status, body = http_json(base + "/settings", method="PUT", payload={"display_width": 10})
+            check("reject tiny display", status == 400, str(status))
 
             status, body = http_json(base + "/settings", method="PUT", payload={"foods": ["peanuts"]})
             check("reject one food", status == 400, str(status))
@@ -159,6 +193,21 @@ def main() -> int:
                 ["grapes", "mealworms", "peanuts"],
             ]
             check("diagonal detected with new rules", detect_wins(diag, diagonal=True) != [])
+
+            from mocks.camera import MockCamera
+            from mocks.mic import MockMic
+            from live_view.server import create_app, shutdown_app
+
+            bare = create_app(
+                camera=MockCamera(width=160, height=120, fps=10),
+                mic=MockMic(sample_rate=16000, chunk_ms=40),
+                recordings_dir=Path(tmp) / "recordings",
+            )
+            try:
+                response = bare.test_client().get("/stock")
+                check("GET /stock unavailable", response.status_code == 503, str(response.status_code))
+            finally:
+                shutdown_app(bare)
         except Exception as exc:
             failures.append(f"exception: {exc}")
         finally:

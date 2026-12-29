@@ -8,6 +8,7 @@ from typing import Optional
 
 from slot_game import timeline
 from slot_game.reels import spin_tick_times
+from slot_game.sounds import cue_seconds
 from slot_game.slot import detect_wins, force_grid, generate_grid, is_payable
 from slot_game.stock import Stock
 from slot_game.timeline import MAX_ROLL_COINS
@@ -120,6 +121,8 @@ class RoundController:
         self.end_ms = int(config.get("end_ms", timeline.END_S * 1000)) if live else 0
         self.roll_count_step_ms = int(config.get("roll_count_step_ms", timeline.COUNT_STEP_S * 1000)) if live else 0
         self.roll_count_hold_ms = int(config.get("roll_count_hold_ms", timeline.COUNT_HOLD_S * 1000)) if live else 0
+        self.lock_during_sound = bool(config.get("lock_during_sound", live))
+        self._sound_until = 0.0
         self.roll_limit = max(0, int(config.get("roll_limit", 10)))
         self.rolls_left = self.roll_limit
         # Called while a round waits. The app uses it to keep handling window
@@ -172,6 +175,13 @@ class RoundController:
         self.roll_limit = max(1, int(settings["roll_limit"]))
         self.rolls_left = max(0, min(self.roll_limit, self.rolls_left + (self.roll_limit - old_limit)))
         self.config.update(settings)
+        for key in ("spin_ms", "column_stop_gap_ms", "result_pause_ms", "win_highlight_ms", "win_popup_ms"):
+            if key in settings:
+                setattr(self, key, int(settings[key]))
+        if "mute" in settings:
+            set_muted = getattr(self.audio, "set_muted", None)
+            if callable(set_muted) and bool(settings["mute"]) != bool(getattr(self.audio, "muted", False)):
+                set_muted(bool(settings["mute"]))
         self.display.set_rolls(self.rolls_left, self.roll_limit)
         if self.state in ("idle", "stopped"):
             if not self.stock.is_stopped():
@@ -192,10 +202,12 @@ class RoundController:
         """Boot: start animation and sound, then count out the rolls."""
         if not self.is_stopped():
             self.state = "starting"
-            self.audio.play("start")
+            self._play("start")
             stock = self.stock.remaining()
             self._animate(lambda progress: self.display.show_start(progress, self.grid, stock), self.start_ms)
+            self._wait_for_sound()
             self._count_rolls()
+            self._wait_for_sound()
         self._show_resting()
 
     def force_next_grid(self, grid) -> None:
@@ -209,8 +221,22 @@ class RoundController:
         if self.button.poll_press():
             self.on_press()
 
+    def _play(self, cue: str) -> None:
+        self.audio.play(cue)
+        if self.lock_during_sound:
+            self._sound_until = max(self._sound_until, time.monotonic() + cue_seconds(cue))
+
+    def _sounding(self) -> bool:
+        return time.monotonic() < self._sound_until
+
+    def _wait_for_sound(self) -> None:
+        """Keep the button locked until the last sound effect ends."""
+        remaining = self._sound_until - time.monotonic()
+        if remaining > 0:
+            self._wait_and_poll(int(remaining * 1000) + 1)
+
     def on_press(self) -> None:
-        if self.state not in ("idle", "stopped"):
+        if self.state not in ("idle", "stopped") or self._sounding():
             self._busy_press()
             return
         if self.state == "stopped" or self.is_stopped():
@@ -244,32 +270,38 @@ class RoundController:
         first = 1 if self.roll_limit <= MAX_ROLL_COINS else self.rolls_left
         for counted in range(first, self.rolls_left + 1):
             self.display.show_rolls(counted)
-            self.audio.play("count")
+            self._play("count")
             self._wait_and_poll(self.roll_count_step_ms)
         self._wait_and_poll(self.roll_count_hold_ms)
 
     def _end_session(self) -> None:
         self.state = "ending"
-        self.audio.play("end")
+        self._play("end")
         self._animate(self.display.show_end, self.end_ms)
 
     def _animate(self, show, duration_ms: int) -> None:
         """Call show(progress) at up to 60 fps, with progress running from 0 to 1."""
+        if duration_ms <= 0:
+            show(1.0)
+            return
+        # Draw the first frame before the clock starts so setup causes no jump.
+        show(0.0)
         start = next_frame = time.perf_counter()
-        elapsed_ms = 0.0
-        while elapsed_ms < duration_ms:
-            show(elapsed_ms / duration_ms)
+        while True:
             if self.on_wait is not None:
                 self.on_wait()
             self._poll_locked_presses()
             next_frame = max(next_frame + 1.0 / 60.0, time.perf_counter())
             time.sleep(max(0.001, next_frame - time.perf_counter()))
             elapsed_ms = (time.perf_counter() - start) * 1000.0
+            if elapsed_ms >= duration_ms:
+                break
+            show(elapsed_ms / duration_ms)
         show(1.0)
 
     def _busy_press(self) -> None:
-        if self.state != "counting":  # Nothing may sound over the roll count.
-            self.audio.play("busy")
+        if self.state != "counting" and not self._sounding():  # Nothing may sound over another cue.
+            self._play("busy")
         self._log(
             "locked_press",
             locked_press=True,
@@ -284,7 +316,7 @@ class RoundController:
             self.display.show_end(1.0)
         else:
             self.display.show_out_of_food(True)
-        self.audio.play("out_of_food")
+        self._play("out_of_food")
         self._log(
             "stopped_press",
             stopped_press=True,
@@ -322,10 +354,12 @@ class RoundController:
         else:
             self._handle_lose()
         self._hold_result()
+        self._wait_for_sound()
         if self.is_stopped():
             self._end_session()
         else:
             self._count_rolls()
+        self._wait_for_sound()
         self._show_resting()
 
     def _spin_columns(self) -> None:
@@ -334,7 +368,10 @@ class RoundController:
         # The display and ticks need every stop time up front so each reel can
         # slow down and land exactly when its stop sound plays.
         stop_times_ms = [self.spin_ms + col * gap_ms for col in range(3)]
-        self.audio.play_ticks(spin_tick_times(stop_times_ms))
+        ticks = spin_tick_times(stop_times_ms)
+        self.audio.play_ticks(ticks)
+        if self.lock_during_sound and ticks:
+            self._sound_until = max(self._sound_until, time.monotonic() + max(ticks))
         self.display.show_spin(
             {
                 "grid": self.grid,
@@ -349,7 +386,7 @@ class RoundController:
             spinning[col] = False
             if col == 2:
                 self.audio.stop("spin")
-            self.audio.play("column_stop")
+            self._play("column_stop")
             self.display.show_spin(
                 {
                     "grid": self.grid,
@@ -367,7 +404,7 @@ class RoundController:
         self.state = "win"
         self.display.show_win(self.grid, wins)
         for _line in wins:
-            self.audio.play("win")
+            self._play("win")
             self._wait_and_poll(self.win_highlight_ms // len(wins))
         self.display.show_win_popup(self.grid, wins)
         for line in wins:
@@ -376,7 +413,7 @@ class RoundController:
             if self.servo is not None:
                 success = bool(self.servo.dispense(food))
             if success:
-                self.audio.play("drop")
+                self._play("drop")
                 self.stock.apply_dispense(food)
                 self.last_foods_dispensed.append(food)
                 self._log(
@@ -397,7 +434,7 @@ class RoundController:
     def _handle_lose(self) -> None:
         self.state = "lose"
         self.display.show_lose(self.grid)
-        self.audio.play("lose")
+        self._play("lose")
         self._poll_locked_presses()
         self._log(
             "round_lose",

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:crowfeed/cache.dart';
+import 'package:crowfeed/format.dart';
 import 'package:crowfeed/recordings/recording_media.dart';
 import 'package:crowfeed/recordings/recordings_client.dart';
 import 'package:crowfeed/recordings/recordings_screen.dart';
@@ -10,20 +12,165 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 
 /// 1x1 JPEG so Image.memory can decode the fake preview.
 final _jpeg = Uint8List.fromList([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
-  0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43,
-  0x00, 0x08, 0x06, 0x06, 0x07, 0x06, 0x05, 0x08, 0x07, 0x07, 0x07, 0x09,
-  0x09, 0x08, 0x0a, 0x0c, 0x14, 0x0d, 0x0c, 0x0b, 0x0b, 0x0c, 0x19, 0x12,
-  0x13, 0x0f, 0x14, 0x1d, 0x1a, 0x1f, 0x1e, 0x1d, 0x1a, 0x1c, 0x1c, 0x20,
-  0x24, 0x2e, 0x27, 0x20, 0x22, 0x2c, 0x23, 0x1c, 0x1c, 0x28, 0x37, 0x29,
-  0x2c, 0x30, 0x31, 0x34, 0x34, 0x34, 0x1f, 0x27, 0x39, 0x3d, 0x38, 0x32,
-  0x3c, 0x2e, 0x33, 0x34, 0x32, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01,
-  0x00, 0x01, 0x01, 0x01, 0x11, 0x00, 0xff, 0xc4, 0x00, 0x14, 0x00, 0x01,
-  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-  0x00, 0x00, 0x00, 0x08, 0xff, 0xc4, 0x00, 0x14, 0x10, 0x01, 0x00, 0x00,
-  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-  0x00, 0x00, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
-  0x7f, 0xff, 0xd9,
+  0xff,
+  0xd8,
+  0xff,
+  0xe0,
+  0x00,
+  0x10,
+  0x4a,
+  0x46,
+  0x49,
+  0x46,
+  0x00,
+  0x01,
+  0x01,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0xff,
+  0xdb,
+  0x00,
+  0x43,
+  0x00,
+  0x08,
+  0x06,
+  0x06,
+  0x07,
+  0x06,
+  0x05,
+  0x08,
+  0x07,
+  0x07,
+  0x07,
+  0x09,
+  0x09,
+  0x08,
+  0x0a,
+  0x0c,
+  0x14,
+  0x0d,
+  0x0c,
+  0x0b,
+  0x0b,
+  0x0c,
+  0x19,
+  0x12,
+  0x13,
+  0x0f,
+  0x14,
+  0x1d,
+  0x1a,
+  0x1f,
+  0x1e,
+  0x1d,
+  0x1a,
+  0x1c,
+  0x1c,
+  0x20,
+  0x24,
+  0x2e,
+  0x27,
+  0x20,
+  0x22,
+  0x2c,
+  0x23,
+  0x1c,
+  0x1c,
+  0x28,
+  0x37,
+  0x29,
+  0x2c,
+  0x30,
+  0x31,
+  0x34,
+  0x34,
+  0x34,
+  0x1f,
+  0x27,
+  0x39,
+  0x3d,
+  0x38,
+  0x32,
+  0x3c,
+  0x2e,
+  0x33,
+  0x34,
+  0x32,
+  0xff,
+  0xc0,
+  0x00,
+  0x0b,
+  0x08,
+  0x00,
+  0x01,
+  0x00,
+  0x01,
+  0x01,
+  0x01,
+  0x11,
+  0x00,
+  0xff,
+  0xc4,
+  0x00,
+  0x14,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x08,
+  0xff,
+  0xc4,
+  0x00,
+  0x14,
+  0x10,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0xff,
+  0xda,
+  0x00,
+  0x08,
+  0x01,
+  0x01,
+  0x00,
+  0x00,
+  0x3f,
+  0x00,
+  0x7f,
+  0xff,
+  0xd9,
 ]);
 
 RecordingFolder _folder({
@@ -46,6 +193,7 @@ RecordingFolder _folder({
 
 void main() {
   setUp(() {
+    AppCache.instance = AppCache();
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
   });
@@ -73,9 +221,7 @@ void main() {
     );
   });
 
-  testWidgets('lists folders, starts recording, and opens a folder', (
-    tester,
-  ) async {
+  testWidgets('lists folders and opens a folder', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -93,12 +239,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('morning'), findsOneWidget);
-    expect(find.text('Start recording'), findsOneWidget);
-
-    await tester.tap(find.text('Start recording'));
-    await tester.pumpAndSettle();
-    expect(client.started, isTrue);
-    expect(find.text('Stop recording'), findsOneWidget);
+    expect(find.textContaining('Start'), findsNothing);
+    expect(
+      find.textContaining(formatTimestamp('2026-01-01T00:00:00+00:00')),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('morning'));
     await tester.pumpAndSettle();
@@ -107,16 +252,33 @@ void main() {
     expect(find.text('logs.jsonl'), findsOneWidget);
     expect(find.byIcon(Icons.audiotrack), findsOneWidget);
     expect(find.byIcon(Icons.list_alt), findsOneWidget);
-    expect(find.text('Play recording'), findsOneWidget);
-    expect(find.byTooltip('Rename file'), findsNWidgets(3));
-    await tester.scrollUntilVisible(find.text('Export combined file'), 200);
-    expect(find.text('Export combined file'), findsOneWidget);
+    expect(find.text('Play Recording'), findsOneWidget);
+    expect(find.byTooltip('Rename File'), findsNWidgets(3));
+    await tester.scrollUntilVisible(find.text('Export Combined File'), 200);
+    expect(find.text('Export Combined File'), findsOneWidget);
 
-    await tester.scrollUntilVisible(find.text('Play recording'), -200);
-    await tester.tap(find.text('Play recording'));
+    await tester.scrollUntilVisible(find.text('Play Recording'), -200);
+    await tester.tap(find.text('Play Recording'));
     await tester.pumpAndSettle();
     expect(find.text('Play morning'), findsOneWidget);
     expect(find.text('Play'), findsOneWidget);
+    expect(client.files, 1);
+    expect(client.frames, 0);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      MaterialApp(home: RecordingsScreen(client: client)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('morning'), findsOneWidget);
+    expect(client.lists, 1);
+    expect(client.previews, 2);
+  });
+
+  test('reads frames from an AVI', () {
+    final frames = parseAviFrames(_aviBytes());
+    expect(frames, hasLength(1));
+    expect(frames.single, _jpeg);
   });
 
   test('reads PCM from a WAV header', () {
@@ -133,7 +295,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Watch the machine on Live first so this phone knows its address.',
+        'Connect to the machine on Live first so this phone knows its address.',
       ),
       findsOneWidget,
     );
@@ -147,9 +309,20 @@ class _FakeClient extends RecordingsClient {
   bool recording = false;
   bool started = false;
   List<String>? exported;
+  int lists = 0;
+  int previews = 0;
+  int files = 0;
+  int frames = 0;
+
+  @override
+  Future<Uint8List> fetchFile(String folder, String file) async {
+    files += 1;
+    return _aviBytes();
+  }
 
   @override
   Future<RecordingList> list() async {
+    lists += 1;
     return RecordingList(
       recording: recording,
       current: recording ? 'live' : null,
@@ -192,13 +365,19 @@ class _FakeClient extends RecordingsClient {
   }
 
   @override
-  Future<Uint8List> playbackFrame(String folder, int index) async => _jpeg;
+  Future<Uint8List> playbackFrame(String folder, int index) async {
+    frames += 1;
+    return _jpeg;
+  }
 
   @override
   Future<Uint8List> playbackAudio(String folder) async => _wavBytes();
 
   @override
-  Future<ExportResult> exportCombined(String folder, List<String> sources) async {
+  Future<ExportResult> exportCombined(
+    String folder,
+    List<String> sources,
+  ) async {
     exported = sources;
     return ExportResult(
       folder: folder,
@@ -213,10 +392,29 @@ class _FakeClient extends RecordingsClient {
       Uint8List.fromList([0x50, 0x4b, 0x03, 0x04]);
 
   @override
-  Future<Uint8List> preview(String folder, [String? file]) async => _jpeg;
+  Future<Uint8List> preview(String folder, [String? file]) async {
+    previews += 1;
+    return _jpeg;
+  }
 
   @override
   void close() {}
+}
+
+Uint8List _aviBytes() {
+  final size = ByteData(4)..setUint32(0, _jpeg.length, Endian.little);
+  return Uint8List.fromList([
+    ...'movi'.codeUnits,
+    ...'00dc'.codeUnits,
+    ...size.buffer.asUint8List(),
+    ..._jpeg,
+    if (_jpeg.length.isOdd) 0,
+    ...'idx1'.codeUnits,
+    0,
+    0,
+    0,
+    0,
+  ]);
 }
 
 Uint8List _wavBytes() {

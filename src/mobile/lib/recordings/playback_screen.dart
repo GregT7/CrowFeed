@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../cache.dart';
 import '../live_view/sound_player.dart';
 import 'recording_media.dart';
 import 'recordings_client.dart';
@@ -16,10 +17,14 @@ class PlaybackScreen extends StatefulWidget {
     super.key,
     required this.client,
     required this.folder,
+    this.recording,
   });
 
   final RecordingsClient client;
   final String folder;
+
+  /// The listed recording, used to find media saved on the phone.
+  final RecordingFolder? recording;
 
   @override
   State<PlaybackScreen> createState() => _PlaybackScreenState();
@@ -29,6 +34,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   final _sound = SoundPlayer();
   PlaybackInfo? _info;
   WavPcm? _wav;
+  List<Uint8List> _frames = const [];
   Uint8List? _frame;
   String? _error;
   bool _busy = true;
@@ -53,22 +59,70 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
 
   Future<void> _load() async {
     try {
-      final info = await widget.client.playback(widget.folder);
+      final client = widget.client;
+      final cache = AppCache.instance;
+      final recording = widget.recording;
+      final info = await _playbackInfo(client, cache, recording);
+      int sizeOf(String? name) {
+        for (final file in recording?.files ?? const <RecordingFile>[]) {
+          if (file.name == name) return file.size;
+        }
+        return 0;
+      }
+
+      Future<Uint8List> saved(
+        String what,
+        String? name,
+        Future<Uint8List> Function() load,
+      ) {
+        if (recording == null) return load();
+        return cache.media(
+          client.machine,
+          recording.mediaKey(what, sizeOf(name)),
+          load,
+          keepInMemory: false,
+        );
+      }
+
       WavPcm? wav;
       if (info.hasAudio) {
         try {
-          wav = parseWav(await widget.client.playbackAudio(widget.folder));
+          wav = parseWav(
+            await saved(
+              'mic',
+              info.mic,
+              () => client.playbackAudio(widget.folder),
+            ),
+          );
         } on Exception {
           wav = null;
         }
       }
       Uint8List? first;
+      var frames = const <Uint8List>[];
       if (info.hasVideo && info.frameCount > 0) {
-        first = await widget.client.playbackFrame(widget.folder, 0);
+        final camera = info.camera;
+        if (camera != null) {
+          try {
+            frames = parseAviFrames(
+              await saved(
+                'camera',
+                camera,
+                () => client.fetchFile(widget.folder, camera),
+              ),
+            );
+          } on Exception {
+            frames = const [];
+          }
+        }
+        first = frames.isNotEmpty
+            ? frames.first
+            : await client.playbackFrame(widget.folder, 0);
       }
       if (!mounted) return;
       setState(() {
         _info = info;
+        _frames = frames;
         _wav = wav;
         _frame = first;
         _busy = false;
@@ -80,6 +134,20 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         _error = error.toString();
       });
     }
+  }
+
+  Future<PlaybackInfo> _playbackInfo(
+    RecordingsClient client,
+    AppCache cache,
+    RecordingFolder? recording,
+  ) async {
+    if (recording == null) return client.playback(widget.folder);
+    final key = 'playback:${recording.created}:${recording.updated}';
+    final known = await cache.read(client.machine, key, PlaybackInfo.fromJson);
+    if (known != null) return known.value;
+    final info = await client.playback(widget.folder);
+    cache.write(client.machine, key, info.toJson());
+    return info;
   }
 
   void _toggle() {
@@ -133,7 +201,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       return;
     }
     try {
-      final jpeg = await widget.client.playbackFrame(widget.folder, next);
+      final jpeg = next < _frames.length
+          ? _frames[next]
+          : await widget.client.playbackFrame(widget.folder, next);
       if (!mounted || !_playing) return;
       final old = _frame;
       if (old != null) MemoryImage(old).evict();
@@ -151,7 +221,10 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     if (!_playing || wav == null) return;
     final bytesPerSample = wav.channels * wav.sampleWidth;
     if (bytesPerSample <= 0) return;
-    final chunkSamples = (wav.sampleRate * 0.04).round().clamp(1, wav.sampleRate);
+    final chunkSamples = (wav.sampleRate * 0.04).round().clamp(
+      1,
+      wav.sampleRate,
+    );
     final chunkBytes = chunkSamples * bytesPerSample;
     if (_pcmOffset >= wav.pcm.length) return;
     final end = (_pcmOffset + chunkBytes).clamp(0, wav.pcm.length);

@@ -1,12 +1,39 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../format.dart';
+
+const _defaultViewKey = 'default_main_view';
+
+/// Views offered before the machine has listed its own.
+const knownViews = [
+  MachineCamera(id: 'display', name: 'Game Display'),
+  MachineCamera(id: 'csi', name: 'Main Camera'),
+  MachineCamera(id: 'usb', name: 'Second Camera'),
+];
+
+/// The view Live opens on. Game Display until the operator picks another.
+Future<String> loadDefaultView() async =>
+    await SharedPreferencesAsync().getString(_defaultViewKey) ?? 'display';
+
+Future<void> saveDefaultView(String id) =>
+    SharedPreferencesAsync().setString(_defaultViewKey, id);
+
 /// One camera the machine listed at `GET /cameras`.
 class MachineCamera {
   const MachineCamera({required this.id, required this.name});
 
   final String id;
   final String name;
+
+  String get label => switch (id) {
+    'display' => 'Game Display',
+    'csi' => 'Main Camera',
+    'usb' => 'Second Camera',
+    _ => titleCase(name.isEmpty ? id : name),
+  };
 
   factory MachineCamera.fromJson(Map<String, dynamic> json) {
     return MachineCamera(
@@ -22,6 +49,21 @@ class CameraList {
 
   final List<MachineCamera> cameras;
   final String main;
+
+  Map<String, dynamic> toJson() => {
+    'main': main,
+    'cameras': [
+      for (final camera in cameras) {'id': camera.id, 'name': camera.name},
+    ],
+  };
+
+  /// [preferred] when the machine has it, otherwise the machine's main view.
+  String? pick(String? preferred) {
+    final ids = cameras.map((camera) => camera.id).toSet();
+    if (preferred != null && ids.contains(preferred)) return preferred;
+    if (ids.contains(main)) return main;
+    return cameras.isEmpty ? null : cameras.first.id;
+  }
 
   factory CameraList.fromJson(Map<String, dynamic> json) {
     final raw = json['cameras'];

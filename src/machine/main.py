@@ -232,6 +232,7 @@ class CrowFeedApp:
             get_settings=self.get_settings,
             put_settings=self.put_settings,
             mock=self.mock,
+            get_stock=self.get_stock,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))
@@ -251,14 +252,32 @@ class CrowFeedApp:
         with self._lock:
             if self.controller is None:
                 return operator_settings(self.config)
-            return self.controller.current_settings()
+            settings = {**operator_settings(self.config), **self.controller.current_settings()}
+            settings["mute"] = bool(getattr(self.hardware.audio, "muted", settings["mute"]))
+            return settings
+
+    def get_stock(self) -> Optional[dict]:
+        with self._lock:
+            stock = getattr(self.controller, "stock", None)
+            if stock is None:
+                return None
+            remaining = stock.remaining()
+            return {
+                "ok": True,
+                "stock": {food: remaining.get(food, stock.starting_stock) for food in FOODS},
+                "starting_stock": stock.starting_stock,
+                "total_rewards": stock.total_rewards,
+            }
 
     def put_settings(self, payload) -> dict:
-        settings = normalize_settings(payload, self.config)
         with self._lock:
+            current = dict(self.config)
+            if self.hardware is not None:
+                current["mute"] = bool(getattr(self.hardware.audio, "muted", current.get("mute", False)))
+            settings = normalize_settings(payload, current)
             if self.controller is None:
                 raise RuntimeError("machine is not running")
-            applied = self.controller.apply_settings(settings)
+            applied = {**settings, **self.controller.apply_settings(settings)}
             stored = load_config(self.config_path)
             stored.update(applied)
             save_config(stored, self.config_path)

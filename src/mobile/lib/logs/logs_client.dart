@@ -2,42 +2,57 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../format.dart';
+
+/// Machine parts the logs can be filtered by.
+const machineParts = ['display', 'speaker', 'button', 'camera', 'mic', 'servo'];
+
 /// One event from GET /logs.
 class LogEvent {
   const LogEvent({
     required this.timestamp,
     required this.eventType,
-    required this.summary,
+    required this.details,
     this.part = '',
+    this.raw = const {},
   });
 
   final String timestamp;
   final String eventType;
-  final String summary;
+  final String details;
   final String part;
+  final Map<String, dynamic> raw;
 
   factory LogEvent.fromJson(Map<String, dynamic> json) {
     final type = '${json['event_type'] ?? ''}';
-    final extras = json['extras'];
-    final part = '${json['part'] ?? (extras is Map ? extras['part'] ?? '' : '')}';
-    final detail = '${json['detail'] ?? (extras is Map ? extras['detail'] ?? '' : '')}';
+    final extras = json['extras'] is Map ? json['extras'] as Map : const {};
+    Object? field(String name) => json[name] ?? extras[name];
     final foods = json['foods_dispensed'];
-    final foodText = foods is List && foods.isNotEmpty ? foods.join(', ') : '';
-    final rolls = extras is Map && extras['rolls_left'] != null
-        ? 'rolls ${extras['rolls_left']}'
-        : '';
+    final foodList = foods is List ? foods : const [];
+    var part = '${field('part') ?? ''}';
+    if (part.isEmpty) {
+      if (type == 'dispense' || foodList.isNotEmpty) {
+        part = 'servo';
+      } else if (type == 'locked_press' || type == 'stopped_press') {
+        part = 'button';
+      }
+    }
+    final detail = '${field('detail') ?? ''}';
+    final ok = field('ok');
+    final rolls = field('rolls_left');
     final bits = [
-      type,
-      if (part.isNotEmpty) part,
+      if (ok is bool) ok ? 'OK' : 'Failed',
       if (detail.isNotEmpty) detail,
-      if (foodText.isNotEmpty) foodText,
-      if (rolls.isNotEmpty) rolls,
+      if (foodList.isNotEmpty)
+        foodList.map((food) => titleCase('$food')).join(', '),
+      if (rolls != null) '$rolls Rolls Left',
     ];
     return LogEvent(
       timestamp: '${json['timestamp'] ?? ''}',
       eventType: type,
       part: part,
-      summary: bits.join(' · '),
+      details: bits.join(', '),
+      raw: json,
     );
   }
 }
@@ -77,13 +92,15 @@ class LogQuery {
     this.eventType = '',
     this.text = '',
     this.since = '',
-    this.limit = '50',
+    this.until = '',
+    this.limit = '',
     this.part = '',
   });
 
   final String eventType;
   final String text;
   final String since;
+  final String until;
   final String limit;
   final String part;
 
@@ -92,6 +109,7 @@ class LogQuery {
       if (eventType.trim().isNotEmpty) 'event_type': eventType.trim(),
       if (text.trim().isNotEmpty) 'text': text.trim(),
       if (since.trim().isNotEmpty) 'since': since.trim(),
+      if (until.trim().isNotEmpty) 'until': until.trim(),
       if (limit.trim().isNotEmpty) 'limit': limit.trim(),
       if (part.trim().isNotEmpty) 'part': part.trim(),
     };
@@ -104,6 +122,13 @@ class LogSnapshot {
 
   final List<LogEvent> events;
   final LogStats stats;
+
+  Map<String, dynamic> toJson() => {
+    'events': [for (final event in events) event.raw],
+    'temperature_c': stats.temperatureC,
+    'free_memory_bytes': stats.freeMemoryBytes,
+    'timestamp': stats.timestamp,
+  };
 
   factory LogSnapshot.fromJson(Map<String, dynamic> json) {
     final events = json['events'];

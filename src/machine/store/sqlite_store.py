@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -35,6 +37,31 @@ CREATE INDEX IF NOT EXISTS idx_stats_timestamp ON stats(timestamp);
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 1000
+
+# An unencoded "+" in a query string arrives as a space.
+_SPACED_OFFSET = re.compile(r"(T\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?) (\d{2}:?\d{2})$", re.IGNORECASE)
+
+
+def normalize_timestamp(value: str) -> str:
+    """Convert an ISO timestamp to the UTC isoformat stored in events."""
+    raw = str(value).strip()
+    text = _SPACED_OFFSET.sub(r"\1+\2", raw)
+    if text[-1:] in ("Z", "z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).isoformat()
+    except (ValueError, OverflowError):
+        return raw
+
+
+def _matches_text(event: dict, needle: str) -> bool:
+    if needle in json.dumps(event).lower():
+        return True
+    readable = str(event.get("event_type") or "").lower().replace("_", " ")
+    return needle in readable
 
 
 def _dumps(value: Any) -> str:
@@ -123,6 +150,7 @@ class Store:
         since: Optional[str] = None,
         limit: Optional[int] = None,
         part: Optional[str] = None,
+        until: Optional[str] = None,
     ) -> list[dict]:
         clauses = []
         params: list[Any] = []
@@ -131,7 +159,10 @@ class Store:
             params.append(event_type)
         if since:
             clauses.append("timestamp >= ?")
-            params.append(since)
+            params.append(normalize_timestamp(since))
+        if until:
+            clauses.append("timestamp <= ?")
+            params.append(normalize_timestamp(until))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         cap = DEFAULT_LIMIT if limit is None else int(limit)
         cap = max(1, min(MAX_LIMIT, cap))
@@ -141,7 +172,7 @@ class Store:
         events = [self._event_from_row(row) for row in rows]
         needle = (text or "").strip().lower()
         if needle:
-            events = [event for event in events if needle in json.dumps(event).lower()]
+            events = [event for event in events if _matches_text(event, needle)]
         wanted = (part or "").strip()
         if wanted:
             from live_view.logs import event_matches_part

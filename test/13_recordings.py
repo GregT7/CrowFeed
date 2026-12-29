@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 import zipfile
@@ -73,6 +74,92 @@ def expect_http_error(url: str, method: str, payload, status: int, failures: lis
     except urllib.error.HTTPError as exc:
         if exc.code != status:
             failures.append(f"{label}: status {exc.code}, expected {status}")
+
+
+def read_mjpeg_frame(response) -> bytes:
+    length = None
+    while True:
+        line = response.readline()
+        if not line:
+            raise RuntimeError("stream ended")
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":", 1)[1])
+        if length is not None and line in (b"\r\n", b"\n"):
+            return response.read(length)
+
+
+def wait_for(predicate, timeout: float = 5.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
+def check_display_stream(base: str, app, display, failures: list) -> None:
+    from live_view.recorder import jpeg_size
+
+    hub = app.config["CROWFEED_HUB"]
+    with http_get(base + "/cameras") as response:
+        payload = read_json(response)
+    views = payload.get("cameras") or []
+    if {"id": "display", "name": "Game Display"} not in views:
+        failures.append(f"GET /cameras missing display: {payload!r}")
+    if payload.get("main") != hub.default_camera_id or payload.get("main") == "display":
+        failures.append(f"GET /cameras main {payload.get('main')!r}")
+
+    original = display.snapshot_jpeg
+    calls = []
+
+    def counted():
+        calls.append(time.time())
+        return original()
+
+    def broken():
+        calls.append(time.time())
+        raise RuntimeError("display capture failed")
+
+    display.snapshot_jpeg = counted
+    try:
+        time.sleep(0.3)
+        if calls:
+            failures.append("display captured with no viewer or recording")
+
+        with http_get(base + "/video?camera=display") as response:
+            content_type = response.headers.get("Content-Type", "")
+            if "multipart/x-mixed-replace; boundary=crowfeedframe" not in content_type:
+                failures.append(f"display content type {content_type!r}")
+            frames = [read_mjpeg_frame(response) for _ in range(3)]
+            if any(frame[:2] != b"\xff\xd8" for frame in frames):
+                failures.append("display stream did not yield JPEG bytes")
+            elif jpeg_size(frames[0]) != (320, 240):
+                failures.append(f"display frame size {jpeg_size(frames[0])!r}")
+
+            display.snapshot_jpeg = broken
+            failed_at = len(calls)
+            if not wait_for(lambda: len(calls) > failed_at):
+                failures.append("display capture stopped")
+            if read_mjpeg_frame(response)[:2] != b"\xff\xd8":
+                failures.append("display stream stopped after a capture failure")
+            if hub.stopped():
+                failures.append("display failure stopped the camera hub")
+            display.snapshot_jpeg = counted
+
+        if not wait_for(lambda: not hub.display_watched()):
+            failures.append("display viewer was not released")
+        time.sleep(0.2)
+        settled = len(calls)
+        time.sleep(0.3)
+        if len(calls) != settled:
+            failures.append("display capture continued after the viewer left")
+    finally:
+        display.snapshot_jpeg = original
+
+    with http_get(base + "/video") as response:
+        frame = read_mjpeg_frame(response)
+    if jpeg_size(frame) != (160, 120):
+        failures.append(f"default video size {jpeg_size(frame)!r}")
 
 
 def main() -> int:
@@ -145,6 +232,8 @@ def main() -> int:
                 if listing.get("folders"):
                     failures.append(f"list was not empty: {listing!r}")
 
+            check_display_stream(base, app, display, failures)
+
             expect_http_error(base + "/recordings/stop", "POST", None, 409, failures, "stop while idle")
 
             with http_post(base + "/recordings/start") as response:
@@ -166,6 +255,12 @@ def main() -> int:
                 if response.status != 200 or stopped.get("recording"):
                     failures.append(f"stop payload {stopped!r}")
                 folder = stopped.get("folder") or folder
+
+            if folder != "Recording 1":
+                failures.append(f"first recording name {folder!r}")
+            if not (recordings_dir / ".counter").is_file():
+                failures.append("recording counter was not saved")
+            folder_url = urllib.parse.quote(folder)
 
             session = recordings_dir / folder
             meta_path = session / "recording.json"
@@ -249,23 +344,23 @@ def main() -> int:
                 if listing.get("recording"):
                     failures.append("list still recording after stop")
 
-            with http_get(base + f"/recordings/{folder}/preview") as response:
+            with http_get(base + f"/recordings/{folder_url}/preview") as response:
                 preview = response.read()
                 if response.status != 200 or preview[:2] != b"\xff\xd8":
                     failures.append("folder preview was not a JPEG")
 
-            with http_get(base + f"/recordings/{folder}/files/camera.avi/preview") as response:
+            with http_get(base + f"/recordings/{folder_url}/files/camera.avi/preview") as response:
                 preview = response.read()
                 if preview[:2] != b"\xff\xd8":
                     failures.append("video preview was not a JPEG")
 
-            with http_get(base + f"/recordings/{folder}/files/screen.avi/preview") as response:
+            with http_get(base + f"/recordings/{folder_url}/files/screen.avi/preview") as response:
                 preview = response.read()
                 if preview[:2] != b"\xff\xd8":
                     failures.append("screen preview was not a JPEG")
 
             expect_http_error(
-                base + f"/recordings/{folder}/files/mic.wav/preview",
+                base + f"/recordings/{folder_url}/files/mic.wav/preview",
                 "GET",
                 None,
                 404,
@@ -273,12 +368,12 @@ def main() -> int:
                 "audio preview",
             )
 
-            with http_get(base + f"/recordings/{folder}/files/mic.wav") as response:
+            with http_get(base + f"/recordings/{folder_url}/files/mic.wav") as response:
                 body = response.read()
                 if body[:4] != b"RIFF":
                     failures.append("fetch mic.wav did not return WAV bytes")
 
-            with http_get(base + f"/recordings/{folder}/files/recording.json") as response:
+            with http_get(base + f"/recordings/{folder_url}/files/recording.json") as response:
                 fetched = read_json(response)
                 if fetched.get("created") != meta.get("created"):
                     failures.append("fetch recording.json mismatch")
@@ -429,6 +524,25 @@ def main() -> int:
                     failures.append(f"export missing from list {files!r}")
                 if "camera.avi" not in files or "room.wav" not in files:
                     failures.append(f"original files missing after export {files!r}")
+
+            from live_view.recorder import Recorder, jpeg_size
+
+            if still_path.is_file() and jpeg_size(still_path.read_bytes()) != (160, 120):
+                failures.append("recording did not use the main camera")
+
+            restarted = Recorder(recordings_dir)
+            second = restarted.start()["folder"]
+            restarted.stop()
+            if second != "Recording 2":
+                failures.append(f"second recording name {second!r}")
+            (recordings_dir / "Recording 3").mkdir()
+            fourth = restarted.start()["folder"]
+            restarted.stop()
+            if fourth != "Recording 4":
+                failures.append(f"recording did not skip an existing folder: {fourth!r}")
+            names = [item["name"] for item in restarted.list_recordings()["folders"]]
+            if ".counter" in names or "morning_session" not in names:
+                failures.append(f"recording list {names!r}")
 
     except Exception as exc:
         failures.append(f"exception: {exc}")

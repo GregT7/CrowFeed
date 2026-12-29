@@ -1,3 +1,4 @@
+import 'package:crowfeed/cache.dart';
 import 'package:crowfeed/health/health_screen.dart';
 import 'package:crowfeed/health/parts_health.dart';
 import 'package:crowfeed/live_view/machine_address.dart';
@@ -8,6 +9,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 
 void main() {
   setUp(() {
+    AppCache.instance = AppCache();
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
   });
@@ -44,7 +46,7 @@ void main() {
     await openHealth(tester);
     expect(find.widgetWithText(AppBar, 'Health'), findsOneWidget);
     expect(
-      find.text('Set the machine address on Live view first.'),
+      find.text('Connect to the machine on the Live tab first.'),
       findsOneWidget,
     );
     expect(find.text('Not built yet'), findsNothing);
@@ -80,14 +82,16 @@ void main() {
       },
     );
 
-    expect(find.text('display'), findsOneWidget);
+    expect(find.text('Display'), findsOneWidget);
     expect(find.text('screen open'), findsOneWidget);
-    expect(find.text('servo'), findsOneWidget);
+    expect(find.text('Servo'), findsOneWidget);
     expect(find.text('busy'), findsOneWidget);
     expect(find.byIcon(Icons.check_circle), findsOneWidget);
     expect(find.byIcon(Icons.cancel), findsOneWidget);
+    expect(find.byIcon(Icons.monitor), findsOneWidget);
+    expect(find.byIcon(Icons.precision_manufacturing), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Run the health check again'));
+    await tester.tap(find.byTooltip('Run the Health Check Again'));
     await tester.pumpAndSettle();
     expect(calls, 2);
     expect(find.text('servo ready'), findsOneWidget);
@@ -121,7 +125,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Tap a part icon to filter logs.'), findsOneWidget);
+    expect(find.text('Tap a part to see its logs.'), findsOneWidget);
     await tester.tap(find.byKey(const Key('health-camera')));
     await tester.pumpAndSettle();
     expect(filtered, 'camera');

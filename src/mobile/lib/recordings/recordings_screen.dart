@@ -3,12 +3,18 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../cache.dart';
+import '../format.dart';
 import '../live_view/live_session.dart';
 import '../live_view/machine_address.dart';
+import '../theme.dart';
 import 'playback_screen.dart';
 import 'recordings_client.dart';
 
-/// Saved recordings: start and stop, rename, sort, previews, playback, and export.
+/// Name of the saved recordings list in [AppCache].
+const recordingsCacheKey = 'recordings';
+
+/// Saved recordings: rename, sort, previews, playback, and export.
 ///
 /// Stories US-L03 to US-L07 and US-L09 in `spec/stories.md`.
 class RecordingsScreen extends StatefulWidget {
@@ -22,6 +28,7 @@ class RecordingsScreen extends StatefulWidget {
 }
 
 class _RecordingsScreenState extends State<RecordingsScreen> {
+  final _cache = AppCache.instance;
   RecordingsClient? _client;
   bool _ownsClient = false;
   RecordingList? _list;
@@ -31,6 +38,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   RecordingSortField _sortField = RecordingSortField.created;
   RecordingSortOrder _sortOrder = RecordingSortOrder.descending;
   final _previews = <String, Uint8List>{};
+  final _filePreviews = <String, Future<Uint8List>>{};
   final _exportSources = <String>{'camera', 'mic', 'logs'};
   String? _exportNote;
 
@@ -50,20 +58,32 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     if (widget.client != null) {
       _client = widget.client;
       _ownsClient = false;
-      await _reload();
-      return;
+    } else {
+      final saved = await loadMachineAddress();
+      final machine = machineUri(saved);
+      if (!mounted) return;
+      if (machine == null) {
+        setState(() {
+          _error = 'Connect to the machine on Live first so this phone knows its address.';
+        });
+        return;
+      }
+      _client = RecordingsClient(machine);
+      _ownsClient = true;
     }
-    final saved = await loadMachineAddress();
-    final machine = machineUri(saved);
+    final known = await _cache.read(
+      _client!.machine,
+      recordingsCacheKey,
+      RecordingList.fromJson,
+    );
     if (!mounted) return;
-    if (machine == null) {
-      setState(() {
-        _error = 'Watch the machine on Live first so this phone knows its address.';
-      });
-      return;
+    if (known != null) {
+      setState(() => _list = known.value);
+      if (known.fresh) {
+        await _loadPreviews(known.value);
+        return;
+      }
     }
-    _client = RecordingsClient(machine);
-    _ownsClient = true;
     await _reload();
   }
 
@@ -76,6 +96,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     });
     try {
       final list = await client.list();
+      _cache.write(client.machine, recordingsCacheKey, list.toJson());
       if (!mounted) return;
       setState(() {
         _list = list;
@@ -87,7 +108,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
           _open = match;
         }
       });
-      await _loadPreviews(list.folders);
+      await _loadPreviews(list);
     } on Exception {
       if (!mounted) return;
       setState(() {
@@ -100,47 +121,37 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     }
   }
 
-  Future<void> _loadPreviews(List<RecordingFolder> folders) async {
+  bool _inProgress(RecordingFolder folder) =>
+      _list?.recording == true && _list?.current == folder.name;
+
+  Future<void> _loadPreviews(RecordingList list) async {
     final client = _client;
     if (client == null) return;
-    for (final folder in folders) {
+    for (final folder in list.folders) {
+      if (list.recording && list.current == folder.name) continue;
+      var size = 0;
+      for (final file in folder.files) {
+        if (file.name == folder.mainStill) size = file.size;
+      }
       try {
-        final bytes = await client.preview(folder.name);
+        final bytes = await _cache.media(
+          client.machine,
+          folder.mediaKey('preview', size),
+          () => client.preview(folder.name),
+        );
         if (!mounted) return;
-        setState(() => _previews[folder.name] = bytes);
+        setState(() => _previews[folder.created] = bytes);
       } on Exception {
         // A missing still leaves the folder icon in place.
       }
     }
   }
 
-  Future<void> _toggleRecord() async {
-    final client = _client;
-    final list = _list;
-    if (client == null || list == null) return;
-    setState(() => _busy = true);
-    try {
-      if (list.recording) {
-        await client.stop();
-      } else {
-        await client.start();
-      }
-      await _reload();
-    } on Exception catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = error.toString();
-      });
-    }
-  }
-
   Future<void> _renameFolder(RecordingFolder folder) async {
-    final name = await _askName('Rename folder', folder.name);
+    final name = await _askName('Rename Folder', folder.name);
     if (name == null || name == folder.name) return;
     try {
       await _client!.renameFolder(folder.name, name);
-      _previews.remove(folder.name);
       if (_open?.name == folder.name) {
         _open = null;
       }
@@ -152,7 +163,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   }
 
   Future<void> _renameFile(RecordingFolder folder, RecordingFile file) async {
-    final name = await _askName('Rename file', file.name);
+    final name = await _askName('Rename File', file.name);
     if (name == null || name == file.name) return;
     try {
       await _client!.renameFile(folder.name, file.name, name);
@@ -168,7 +179,11 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     if (client == null) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (context) => PlaybackScreen(client: client, folder: folder.name),
+        builder: (context) => PlaybackScreen(
+          client: client,
+          folder: folder.name,
+          recording: folder,
+        ),
       ),
     );
   }
@@ -216,10 +231,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            labelText: 'Name',
-          ),
+          decoration: const InputDecoration(labelText: 'Name'),
         ),
         actions: [
           TextButton(
@@ -246,7 +258,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         leading: open == null
             ? null
             : IconButton(
-                tooltip: 'Back to folders',
+                tooltip: 'Back to Folders',
                 icon: const Icon(Icons.arrow_back),
                 onPressed: () => setState(() => _open = null),
               ),
@@ -264,63 +276,56 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
 
   Widget _folderList() {
     final list = _list;
-    final recording = list?.recording ?? false;
     final folders = list == null
         ? const <RecordingFolder>[]
         : sortFolders(list.folders, _sortField, _sortOrder);
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        FilledButton.icon(
-          onPressed: _client == null || _busy || list == null
-              ? null
-              : _toggleRecord,
-          icon: Icon(recording ? Icons.stop : Icons.fiber_manual_record),
-          label: Text(recording ? 'Stop recording' : 'Start recording'),
-        ),
-        const SizedBox(height: 16),
-        DropdownButtonFormField<RecordingSortField>(
-          initialValue: _sortField,
-          isExpanded: true,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            labelText: 'Sort by',
-          ),
-          items: const [
-            DropdownMenuItem(
-              value: RecordingSortField.created,
-              child: Text('Created'),
+        Row(
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<RecordingSortField>(
+                initialValue: _sortField,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Sort By'),
+                items: const [
+                  DropdownMenuItem(
+                    value: RecordingSortField.created,
+                    child: Text('Created'),
+                  ),
+                  DropdownMenuItem(
+                    value: RecordingSortField.updated,
+                    child: Text('Updated'),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _sortField = value);
+                },
+              ),
             ),
-            DropdownMenuItem(
-              value: RecordingSortField.updated,
-              child: Text('Updated'),
-            ),
-          ],
-          onChanged: (value) {
-            if (value != null) setState(() => _sortField = value);
-          },
-        ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<RecordingSortOrder>(
-          initialValue: _sortOrder,
-          isExpanded: true,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            labelText: 'Order',
-          ),
-          items: const [
-            DropdownMenuItem(
-              value: RecordingSortOrder.descending,
-              child: Text('Descending'),
-            ),
-            DropdownMenuItem(
-              value: RecordingSortOrder.ascending,
-              child: Text('Ascending'),
+            const SizedBox(width: 12),
+            Expanded(
+              child: DropdownButtonFormField<RecordingSortOrder>(
+                initialValue: _sortOrder,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Order'),
+                items: const [
+                  DropdownMenuItem(
+                    value: RecordingSortOrder.descending,
+                    child: Text('Newest'),
+                  ),
+                  DropdownMenuItem(
+                    value: RecordingSortOrder.ascending,
+                    child: Text('Oldest'),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _sortOrder = value);
+                },
+              ),
             ),
           ],
-          onChanged: (value) {
-            if (value != null) setState(() => _sortOrder = value);
-          },
         ),
         if (_error != null) ...[
           const SizedBox(height: 16),
@@ -335,84 +340,95 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   }
 
   Widget _folderTile(RecordingFolder folder) {
-    final preview = _previews[folder.name];
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: SizedBox(
-        width: 56,
-        height: 56,
-        child: preview == null
-            ? const Icon(Icons.folder, size: 40)
-            : Image.memory(
-                preview,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const Icon(Icons.folder, size: 40),
-              ),
+    final preview = _previews[folder.created];
+    return PixelTile(
+      child: ListTile(
+        contentPadding: const EdgeInsets.only(left: 8),
+        leading: SizedBox(
+          width: 56,
+          height: 56,
+          child: preview == null
+              ? const Icon(Icons.folder, size: 40)
+              : Image.memory(
+                  preview,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const Icon(Icons.folder, size: 40),
+                ),
+        ),
+        title: Text(folder.name),
+        subtitle: Text(
+          _inProgress(folder)
+              ? 'Recording Now'
+              : 'Created ${formatTimestamp(folder.created)}\n'
+                    'Updated ${formatTimestamp(folder.updated)}',
+          style: const TextStyle(fontSize: 15, color: Pixel.muted),
+        ),
+        isThreeLine: true,
+        trailing: IconButton(
+          tooltip: 'Rename Folder',
+          icon: const Icon(Icons.edit),
+          onPressed: () => _renameFolder(folder),
+        ),
+        onTap: () => setState(() {
+          _open = folder;
+          _exportNote = null;
+        }),
       ),
-      title: Text(folder.name),
-      subtitle: Text('Created ${folder.created}\nUpdated ${folder.updated}'),
-      isThreeLine: true,
-      trailing: IconButton(
-        tooltip: 'Rename folder',
-        icon: const Icon(Icons.edit),
-        onPressed: () => _renameFolder(folder),
-      ),
-      onTap: () => setState(() => _open = folder),
     );
   }
 
   Widget _fileList(RecordingFolder folder) {
+    final ready = !_busy && !_inProgress(folder);
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (_inProgress(folder))
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: Text('Stop this recording on Live to play or export it.'),
+          ),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
             onPressed: () => _renameFolder(folder),
             icon: const Icon(Icons.edit),
-            label: const Text('Rename folder'),
+            label: const Text('Rename Folder'),
           ),
         ),
         FilledButton.icon(
-          onPressed: _busy ? null : () => _play(folder),
+          onPressed: ready ? () => _play(folder) : null,
           icon: const Icon(Icons.play_arrow),
-          label: const Text('Play recording'),
+          label: const Text('Play Recording'),
         ),
         const SizedBox(height: 16),
         for (final file in folder.files) _fileTile(folder, file),
         const SizedBox(height: 16),
-        const Text('Combined export'),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Camera'),
-          value: _exportSources.contains('camera'),
-          onChanged: (value) => _toggleSource('camera', value),
-        ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Mic'),
-          value: _exportSources.contains('mic'),
-          onChanged: (value) => _toggleSource('mic', value),
-        ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Logs'),
-          value: _exportSources.contains('logs'),
-          onChanged: (value) => _toggleSource('logs', value),
-        ),
-        FilledButton.tonalIcon(
-          onPressed: _busy ? null : () => _export(folder),
-          icon: const Icon(Icons.download),
-          label: const Text('Export combined file'),
+        PixelPanel(
+          title: 'Combined Export',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final source in const ['camera', 'mic', 'logs'])
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(titleCase(source)),
+                  value: _exportSources.contains(source),
+                  onChanged: (value) => _toggleSource(source, value),
+                ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: ready ? () => _export(folder) : null,
+                icon: const Icon(Icons.download),
+                label: const Text('Export Combined File'),
+              ),
+            ],
+          ),
         ),
         if (_exportNote != null) ...[
-          const SizedBox(height: 8),
           Text(_exportNote!),
-        ],
-        if (_error != null) ...[
           const SizedBox(height: 8),
-          Text(_error!),
         ],
+        if (_error != null) Text(_error!),
       ],
     );
   }
@@ -426,9 +442,9 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         child: _filePreview(folder, file),
       ),
       title: Text(file.name),
-      subtitle: Text(file.kind),
+      subtitle: Text(titleCase(file.kind)),
       trailing: IconButton(
-        tooltip: 'Rename file',
+        tooltip: 'Rename File',
         icon: const Icon(Icons.edit),
         onPressed: () => _renameFile(folder, file),
       ),
@@ -436,27 +452,28 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   }
 
   Widget _filePreview(RecordingFolder folder, RecordingFile file) {
+    final client = _client;
     if (file.kind == 'video' || file.kind == 'still') {
+      final fallback = Icon(
+        file.kind == 'still' ? Icons.image : Icons.movie,
+        size: 40,
+      );
+      if (client == null || _inProgress(folder)) return fallback;
+      final key = folder.mediaKey('file:${file.kind}', file.size);
+      final future = _filePreviews[key] ??= _cache.media(
+        client.machine,
+        key,
+        () => client.preview(folder.name, file.name),
+      );
       return FutureBuilder<Uint8List>(
-        future: _client?.preview(
-          folder.name,
-          file.kind == 'still' ? file.name : file.name,
-        ),
+        future: future,
         builder: (context, snapshot) {
           final bytes = snapshot.data;
-          if (bytes == null || bytes.length < 2) {
-            return Icon(
-              file.kind == 'still' ? Icons.image : Icons.movie,
-              size: 40,
-            );
-          }
+          if (bytes == null || bytes.length < 2) return fallback;
           return Image.memory(
             bytes,
             fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => Icon(
-              file.kind == 'still' ? Icons.image : Icons.movie,
-              size: 40,
-            ),
+            errorBuilder: (_, _, _) => fallback,
           );
         },
       );

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:crowfeed/cache.dart';
 import 'package:crowfeed/logs/logs_client.dart';
 import 'package:crowfeed/logs/logs_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -100,6 +101,7 @@ class FakeLogsClient extends LogsClient {
 
 void main() {
   setUp(() {
+    AppCache.instance = AppCache();
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
   });
@@ -111,17 +113,17 @@ void main() {
       'foods_dispensed': ['grapes'],
       'extras': {'rolls_left': 3},
     });
-    expect(event.summary, contains('dispense'));
-    expect(event.summary, contains('grapes'));
+    expect(event.part, 'servo');
+    expect(event.details, contains('Grapes'));
     final health = LogEvent.fromJson({
       'timestamp': 't',
       'event_type': 'health_check',
       'part': 'servo',
       'detail': 'servo ready',
     });
-    expect(health.summary, contains('health_check'));
-    expect(health.summary, contains('servo'));
-    expect(health.summary, contains('servo ready'));
+    expect(health.eventType, 'health_check');
+    expect(health.part, 'servo');
+    expect(health.details, contains('servo ready'));
     final stats = LogStats.fromJson({
       'temperature_c': 42.0,
       'free_memory_bytes': 1048576,
@@ -145,10 +147,7 @@ void main() {
     addTearDown(client.close);
     await tester.pumpWidget(
       MaterialApp(
-        home: LogsScreen(
-          client: client,
-          loadAddress: () async => '10.0.0.5',
-        ),
+        home: LogsScreen(client: client, loadAddress: () async => '10.0.0.5'),
       ),
     );
     await tester.pumpAndSettle();
@@ -156,16 +155,16 @@ void main() {
     expect(find.widgetWithText(AppBar, 'Logs'), findsOneWidget);
     expect(find.text('Temperature: 42.0 °C'), findsOneWidget);
     expect(find.text('Memory: 256 MB free'), findsOneWidget);
-    expect(find.textContaining('round_win'), findsWidgets);
-    expect(find.text('Apply filters'), findsOneWidget);
+    expect(find.text('Round Win'), findsOneWidget);
+    expect(find.text('Apply Filters'), findsOneWidget);
 
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('round_lose').last);
+    await tester.tap(find.text('Round Lose').last);
     await tester.pumpAndSettle();
     expect(client.lastQuery?.eventType, 'round_lose');
-    expect(find.textContaining('round_lose'), findsWidgets);
-    expect(find.textContaining('round_win ·'), findsNothing);
+    expect(find.text('Round Lose'), findsWidgets);
+    expect(find.text('Round Win'), findsNothing);
   });
 
   testWidgets('logs screen shows new live events and stats', (tester) async {
@@ -177,14 +176,11 @@ void main() {
     addTearDown(client.close);
     await tester.pumpWidget(
       MaterialApp(
-        home: LogsScreen(
-          client: client,
-          loadAddress: () async => '10.0.0.5',
-        ),
+        home: LogsScreen(client: client, loadAddress: () async => '10.0.0.5'),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('dispense'), findsNothing);
+    expect(find.text('Dispense'), findsNothing);
 
     client.events = [
       LogEvent.fromJson({
@@ -204,10 +200,10 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.textContaining('dispense'), findsWidgets);
+    expect(find.text('Dispense'), findsWidgets);
     expect(find.text('Temperature: 43.5 °C'), findsOneWidget);
     expect(find.text('Memory: 128 MB free'), findsOneWidget);
-    expect(find.text('Apply filters'), findsOneWidget);
+    expect(find.text('Apply Filters'), findsOneWidget);
   });
 
   testWidgets('logs screen shows events and a part filter', (tester) async {
@@ -229,9 +225,46 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.widgetWithText(AppBar, 'Logs'), findsOneWidget);
-    expect(find.text('Part: camera'), findsOneWidget);
+    expect(find.text('Camera').first, findsOneWidget);
     expect(client.lastQuery?.part, 'camera');
     expect(find.textContaining('JPEG frame'), findsOneWidget);
     expect(find.textContaining('PCM samples'), findsNothing);
+  });
+
+  testWidgets('logs filters start empty and pick a time range', (tester) async {
+    tester.view.physicalSize = const Size(360, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final client = FakeLogsClient();
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LogsScreen(client: client, loadAddress: () async => '10.0.0.5'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(client.lastQuery?.limit, '');
+    for (final header in ['Time', 'Event', 'Part', 'Details']) {
+      expect(find.text(header), findsOneWidget);
+    }
+    expect(find.text('Search Logs'), findsOneWidget);
+
+    await tester.tap(find.text('Any Time'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Between').last);
+    await tester.pumpAndSettle();
+
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('Pick Date and Time').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+    }
+    expect(client.lastQuery?.since, endsWith('Z'));
+    expect(client.lastQuery?.until, endsWith('Z'));
   });
 }

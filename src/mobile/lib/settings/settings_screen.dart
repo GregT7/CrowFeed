@@ -1,68 +1,111 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../cache.dart';
+import '../format.dart';
+import '../live_view/cameras.dart';
 import '../live_view/live_session.dart';
 import '../live_view/machine_address.dart';
+import '../theme.dart';
 import 'machine_settings.dart';
 import 'operator_store.dart';
+import 'winning_rules.dart';
 
 /// Machine game settings, passworded Wi-Fi, and the operator SSH private key.
 ///
 /// Stories US-L08 and US-L10 in `spec/stories.md`.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({
+    super.key,
+    this.loadSettings = loadMachineSettings,
+    this.saveSettings = saveMachineSettings,
+    this.loadStock = loadMachineStock,
+    this.onDefaultView,
+  });
+
+  final Future<MachineSettings> Function(Uri machine) loadSettings;
+  final Future<MachineSettings> Function(Uri machine, MachineSettings settings)
+  saveSettings;
+  final Future<MachineStock> Function(Uri machine) loadStock;
+
+  /// Called when the operator saves a new Default Main View.
+  final ValueChanged<String>? onDefaultView;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  final _cache = AppCache.instance;
+  final _winRate = TextEditingController();
   final _cutoff = TextEditingController();
   final _rolls = TextEditingController();
   final _ssid = TextEditingController();
   final _password = TextEditingController();
   final _sshKey = TextEditingController();
+  final _options = {
+    for (final option in machineOptions) option.key: TextEditingController(),
+  };
 
   String _savedAddress = '';
   MachineSettings? _settings;
+  MachineStock? _stock;
+  OperatorSecrets _savedSecrets = const OperatorSecrets();
+  String _defaultView = 'display';
+  String _savedDefaultView = 'display';
+  List<MachineCamera> _views = knownViews;
   String? _error;
-  String? _networkStatus;
+  String? _status;
   bool _loading = true;
   bool _saving = false;
-  bool _savingNetwork = false;
   bool _hidePassword = true;
   bool _hideSshKey = true;
 
   @override
   void initState() {
     super.initState();
-    _reload();
-    loadOperatorSecrets().then((saved) {
-      if (!mounted) return;
-      setState(() {
-        if (_ssid.text.isEmpty) _ssid.text = saved.wifiSsid;
-        if (_password.text.isEmpty) _password.text = saved.wifiPassword;
-        if (_sshKey.text.isEmpty) _sshKey.text = saved.sshPrivateKey;
-      });
+    _loadPhone();
+    _reload(force: false);
+  }
+
+  Future<void> _loadPhone() async {
+    final saved = await loadOperatorSecrets();
+    final view = await loadDefaultView();
+    if (!mounted) return;
+    setState(() {
+      _savedSecrets = saved;
+      if (_ssid.text.isEmpty) _ssid.text = saved.wifiSsid;
+      if (_password.text.isEmpty) _password.text = saved.wifiPassword;
+      if (_sshKey.text.isEmpty) _sshKey.text = saved.sshPrivateKey;
+      _defaultView = _savedDefaultView = view;
     });
   }
 
   @override
   void dispose() {
-    _cutoff.dispose();
-    _rolls.dispose();
-    _ssid.dispose();
-    _password.dispose();
-    _sshKey.dispose();
+    for (final controller in [
+      _winRate,
+      _cutoff,
+      _rolls,
+      _ssid,
+      _password,
+      _sshKey,
+      ..._options.values,
+    ]) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
-  Future<void> _reload() async {
+  Future<void> _reload({bool force = true}) async {
     setState(() {
       _loading = true;
       _error = null;
+      _status = null;
     });
     final address = await loadMachineAddress();
     if (!mounted) return;
@@ -73,13 +116,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _settings = null;
         _loading = false;
         _error = address.trim().isEmpty
-            ? 'No machine address is saved. Enter it on the Live view first.'
+            ? 'Connect to the machine on the Live tab first.'
             : 'The saved machine address cannot be used.';
       });
       return;
     }
+    final views = await _cache.read(machine, 'cameras', CameraList.fromJson);
+    if (!mounted) return;
+    if (views != null && views.value.cameras.isNotEmpty) {
+      _views = views.value.cameras;
+    }
+    _loadStock(machine);
+    if (!force) {
+      final known = await _cache.read(
+        machine,
+        'settings',
+        MachineSettings.fromJson,
+      );
+      if (!mounted) return;
+      if (known != null && known.fresh) {
+        _show(known.value);
+        return;
+      }
+    }
     try {
-      final settings = await loadMachineSettings(machine);
+      final settings = await widget.loadSettings(machine);
+      _cache.write(machine, 'settings', settings.toJson());
       if (!mounted) return;
       _show(settings);
     } on Exception {
@@ -94,9 +156,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _loadStock(Uri machine) async {
+    try {
+      final stock = await widget.loadStock(machine);
+      if (!mounted) return;
+      setState(() => _stock = stock);
+    } catch (_) {
+      // Older machines have no /stock; the sliders keep a fixed range.
+    }
+  }
+
   void _show(MachineSettings settings) {
+    _winRate.text = '${settings.winRate.round()}';
     _cutoff.text = '${settings.totalRewardCutoff}';
     _rolls.text = '${settings.rollLimit}';
+    for (final entry in settings.machine.entries) {
+      _options[entry.key]?.text = '${entry.value}';
+    }
     setState(() {
       _settings = settings;
       _loading = false;
@@ -104,40 +180,119 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
+  int _cutoffMax(MachineSettings settings) {
+    final stock = _stock;
+    if (stock == null) return max(100, settings.totalRewardCutoff);
+    return max(1, stock.totalRewards + stock.left(settings.foods));
+  }
+
+  int _rollsMax(MachineSettings settings) {
+    final stock = _stock;
+    if (stock == null) return max(100, settings.rollLimit);
+    return max(1, stock.left(settings.foods));
+  }
+
   Future<void> _save() async {
-    final current = _settings;
+    FocusManager.instance.primaryFocus?.unfocus();
     final machine = machineUri(_savedAddress);
-    if (current == null || machine == null) return;
-    final cutoff = int.tryParse(_cutoff.text.trim());
-    final rolls = int.tryParse(_rolls.text.trim());
-    if (cutoff == null || cutoff < 1 || rolls == null || rolls < 1) {
-      setState(
-        () => _error =
-            'Cutoff and roll limit must be whole numbers of 1 or more.',
-      );
-      return;
-    }
-    if (current.foods.length < 2) {
-      setState(() => _error = 'Pick at least two foods.');
-      return;
-    }
-    if (!current.winVertical &&
-        !current.winHorizontal &&
-        !current.winDiagonal) {
-      setState(() => _error = 'Pick at least one winning rule.');
-      return;
-    }
+    final current = _settings;
+    final secrets = OperatorSecrets(
+      wifiSsid: _ssid.text.trim(),
+      wifiPassword: _password.text,
+      sshPrivateKey: _sshKey.text.trim(),
+    );
     setState(() {
-      _saving = true;
       _error = null;
+      _status = null;
     });
-    try {
-      final saved = await saveMachineSettings(
-        machine,
-        current.copyWith(totalRewardCutoff: cutoff, rollLimit: rolls),
+    if (secrets.wifiPassword.isNotEmpty && secrets.wifiPassword.length < 8) {
+      setState(() => _error = 'Wi-Fi Password must be at least 8 characters.');
+      return;
+    }
+    MachineSettings? next;
+    if (current != null && machine != null) {
+      final winRate = int.tryParse(_winRate.text.trim());
+      final cutoff = int.tryParse(_cutoff.text.trim());
+      final rolls = int.tryParse(_rolls.text.trim());
+      if (winRate == null || winRate < 0 || winRate > 100) {
+        setState(() => _error = 'Win Rate must be from 0 to 100.');
+        return;
+      }
+      if (current.foods.length < 2) {
+        setState(() => _error = 'Pick at least two foods.');
+        return;
+      }
+      if (!current.winVertical &&
+          !current.winHorizontal &&
+          !current.winDiagonal) {
+        setState(() => _error = 'Pick at least one winning rule.');
+        return;
+      }
+      final cutoffMax = _cutoffMax(current);
+      final rollsMax = _rollsMax(current);
+      if (cutoff == null || cutoff < 1 || cutoff > cutoffMax) {
+        setState(() => _error = 'Reward Cutoff must be from 1 to $cutoffMax.');
+        return;
+      }
+      if (rolls == null || rolls < 1 || rolls > rollsMax) {
+        setState(() => _error = 'Roll Limit must be from 1 to $rollsMax.');
+        return;
+      }
+      final options = <String, int>{};
+      for (final option in machineOptions) {
+        final before = current.machine[option.key];
+        if (before == null) continue;
+        final value = int.tryParse(_options[option.key]!.text.trim());
+        if (value == null ||
+            (value != before && (value < option.min || value > option.max))) {
+          setState(
+            () => _error =
+                '${option.label} must be from ${option.min} to ${option.max}.',
+          );
+          return;
+        }
+        options[option.key] = value;
+      }
+      next = current.copyWith(
+        winRate: winRate,
+        totalRewardCutoff: cutoff,
+        rollLimit: rolls,
+        machine: options,
       );
-      if (!mounted) return;
-      _show(saved);
+    }
+
+    setState(() => _saving = true);
+    try {
+      if (next != null && machine != null) {
+        final saved = await widget.saveSettings(machine, next);
+        _cache.write(machine, 'settings', saved.toJson());
+        if (!mounted) return;
+        _show(saved);
+      }
+      await saveDefaultView(_defaultView);
+      if (_defaultView != _savedDefaultView) {
+        _savedDefaultView = _defaultView;
+        widget.onDefaultView?.call(_defaultView);
+      }
+      await saveOperatorSecrets(secrets);
+      final wifiChanged =
+          secrets.wifiSsid != _savedSecrets.wifiSsid ||
+          secrets.wifiPassword != _savedSecrets.wifiPassword;
+      _savedSecrets = secrets;
+      var status = 'Settings saved.';
+      if (wifiChanged &&
+          machine != null &&
+          secrets.wifiSsid.isNotEmpty &&
+          secrets.wifiPassword.isNotEmpty) {
+        try {
+          await _applyHotspot(machine, secrets.wifiSsid, secrets.wifiPassword);
+          status = 'Settings saved and Wi-Fi sent to the machine.';
+        } catch (_) {
+          status =
+              'Settings saved. The machine did not take the Wi-Fi settings.';
+        }
+      }
+      if (mounted) setState(() => _status = status);
     } on Exception catch (error) {
       if (!mounted) return;
       setState(() {
@@ -150,53 +305,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  void _toggleFood(String food, bool selected) {
-    final current = _settings;
-    if (current == null) return;
-    final foods = [...current.foods];
-    if (selected) {
-      if (!foods.contains(food)) foods.add(food);
-    } else {
-      foods.remove(food);
-    }
-    setState(() => _settings = current.copyWith(foods: foods));
-  }
-
-  Future<void> _saveNetwork() async {
-    final ssid = _ssid.text.trim();
-    final password = _password.text;
-    final sshKey = _sshKey.text.trim();
-    setState(() {
-      _savingNetwork = true;
-      _networkStatus = null;
-    });
-    await saveOperatorSecrets(
-      OperatorSecrets(
-        wifiSsid: ssid,
-        wifiPassword: password,
-        sshPrivateKey: sshKey,
-      ),
-    );
-    var message = 'Saved on this phone.';
-    final address = await loadMachineAddress();
-    final machine = machineUri(address);
-    if (machine != null && ssid.isNotEmpty && password.isNotEmpty) {
-      try {
-        await _applyHotspot(machine, ssid, password);
-        message =
-            'Saved on this phone and sent the Wi-Fi settings to the machine.';
-      } catch (_) {
-        message =
-            'Saved on this phone. The machine did not take the Wi-Fi settings.';
-      }
-    }
-    if (!mounted) return;
-    setState(() {
-      _savingNetwork = false;
-      _networkStatus = message;
-    });
-  }
-
   Future<void> _applyHotspot(Uri machine, String ssid, String password) async {
     final client = HttpClient();
     try {
@@ -207,7 +315,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       request.add(
         utf8.encode(jsonEncode({'ssid': ssid, 'password': password})),
       );
-      final response = await request.close().timeout(const Duration(seconds: 8));
+      final response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
       final body = await utf8.decodeStream(response);
       if (response.statusCode != 200) {
         throw HttpException('hotspot apply failed', uri: machine);
@@ -221,8 +331,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  void _toggleFood(String food) {
+    final current = _settings;
+    if (current == null) return;
+    final foods = [
+      for (final known in knownFoods)
+        if (known == food
+            ? !current.foods.contains(known)
+            : current.foods.contains(known))
+          known,
+    ];
+    setState(() => _settings = current.copyWith(foods: foods));
+  }
+
+  void _toggleRule(WinRule rule, bool on) {
+    final current = _settings!;
+    setState(() {
+      _settings = switch (rule) {
+        WinRule.horizontal => current.copyWith(winHorizontal: on),
+        WinRule.vertical => current.copyWith(winVertical: on),
+        WinRule.diagonal => current.copyWith(winDiagonal: on),
+      };
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final settings = _settings;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings'),
@@ -234,20 +369,351 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (settings == null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Text(
+                  _error ?? 'No settings.',
+                  textAlign: TextAlign.center,
+                ),
+              )
+            else
+              ..._machineSections(settings),
+            _liveSection(),
+            _networkSection(),
+          ],
+        ),
+      ),
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          color: Pixel.woodDark,
+          border: Border(top: BorderSide(color: Pixel.gold, width: 3)),
+        ),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_error != null && settings != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            if (_status != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(_status!),
+              ),
+            FilledButton(
+              onPressed: _saving || _loading ? null : _save,
+              child: Text(_saving ? 'Saving...' : 'Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _machineSections(MachineSettings settings) {
+    return [
+      PixelPanel(
+        title: 'Game',
+        child: _slider(
+          label: 'Win Rate',
+          controller: _winRate,
+          min: 0,
+          max: 100,
+          onChanged: (value) => _settings = _settings!.copyWith(winRate: value),
+        ),
+      ),
+      PixelPanel(
+        title: 'Foods',
+        child: GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          childAspectRatio: 2.4,
+          children: [
+            for (final food in knownFoods)
+              PixelToggle(
+                key: Key('food-$food'),
+                on: settings.foods.contains(food),
+                onTap: _saving ? null : () => _toggleFood(food),
+                child: Row(
+                  children: [
+                    Opacity(
+                      opacity: settings.foods.contains(food) ? 1 : 0.35,
+                      child: FoodIcon(food, size: 32),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(titleCase(food)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+      PixelPanel(
+        title: 'Winning Rules',
+        child: WinningRules(
+          enabled: {
+            if (settings.winHorizontal) WinRule.horizontal,
+            if (settings.winVertical) WinRule.vertical,
+            if (settings.winDiagonal) WinRule.diagonal,
+          },
+          foods: settings.foods,
+          onToggle: _saving ? null : _toggleRule,
+        ),
+      ),
+      PixelPanel(
+        title: 'Session Limits',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _slider(
+              label: 'Reward Cutoff',
+              controller: _cutoff,
+              min: 1,
+              max: _cutoffMax(settings),
+              onChanged: (value) =>
+                  _settings = _settings!.copyWith(totalRewardCutoff: value),
+            ),
+            const SizedBox(height: 12),
+            _slider(
+              label: 'Roll Limit',
+              controller: _rolls,
+              min: 1,
+              max: _rollsMax(settings),
+              onChanged: (value) =>
+                  _settings = _settings!.copyWith(rollLimit: value),
+            ),
+            if (_stock != null) ...[
+              const Divider(height: 28),
+              const Text(
+                'Current Stock',
+                style: TextStyle(color: Pixel.goldLight),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  for (final food in knownFoods)
+                    Semantics(
+                      label: '${titleCase(food)} ${_stock!.of(food)}',
+                      excludeSemantics: true,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          FoodIcon(food, size: 30),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${_stock!.of(food)}',
+                            style: TextStyle(
+                              fontSize: 20,
+                              color: _stock!.of(food) == 0
+                                  ? Pixel.red
+                                  : Pixel.cream,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      if (timingOptions.any((o) => settings.machine.containsKey(o.key)))
+        PixelPanel(
+          title: 'Timing',
+          child: Column(children: _optionFields(settings, timingOptions)),
+        ),
+      if (settings.mute != null ||
+          startupOptions.any((o) => settings.machine.containsKey(o.key)))
+        PixelPanel(
+          title: 'Machine',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (settings.mute != null)
+                CheckboxListTile(
+                  key: const Key('mute'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Mute Sound'),
+                  value: settings.mute,
+                  onChanged: _saving
+                      ? null
+                      : (on) => setState(
+                          () => _settings = _settings!.copyWith(mute: on),
+                        ),
+                ),
+              if (startupOptions.any(
+                (o) => settings.machine.containsKey(o.key),
+              )) ...[
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'These take effect after the machine restarts.',
+                    style: TextStyle(color: Pixel.muted),
+                  ),
+                ),
+                ..._optionFields(settings, startupOptions),
+              ],
+            ],
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _optionFields(
+    MachineSettings settings,
+    List<MachineOption> options,
+  ) {
+    return [
+      for (final option in options)
+        if (settings.machine.containsKey(option.key))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    option.label,
+                    style: const TextStyle(fontSize: 18, height: 1),
+                  ),
+                ),
+                SizedBox(
+                  width: 100,
+                  child: TextField(
+                    key: Key('input-${option.key}'),
+                    controller: _options[option.key],
+                    enabled: !_saving,
+                    textAlign: TextAlign.center,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 10,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+    ];
+  }
+
+  Widget _slider({
+    required String label,
+    required TextEditingController controller,
+    required int min,
+    required int max,
+    required ValueChanged<int> onChanged,
+  }) {
+    final value = (int.tryParse(controller.text) ?? min).clamp(min, max);
+    return Row(
+      children: [
+        SizedBox(
+          width: 76,
+          child: Text(label, style: const TextStyle(fontSize: 18, height: 1)),
+        ),
+        Expanded(
+          child: Slider(
+            value: value.toDouble(),
+            min: min.toDouble(),
+            max: max.toDouble(),
+            divisions: max > min ? max - min : null,
+            label: '$value',
+            onChanged: _saving || max <= min
+                ? null
+                : (picked) => setState(() {
+                    controller.text = '${picked.round()}';
+                    onChanged(picked.round());
+                  }),
+          ),
+        ),
+        SizedBox(
+          width: 56,
+          child: TextField(
+            key: Key('input-$label'),
+            controller: controller,
+            enabled: !_saving,
+            textAlign: TextAlign.center,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: const InputDecoration(
+              contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+            ),
+            onChanged: (text) {
+              final typed = int.tryParse(text);
+              if (typed == null) return;
+              setState(() => onChanged(typed.clamp(min, max)));
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _liveSection() {
+    final views = [
+      ..._views,
+      if (!_views.any((view) => view.id == _defaultView))
+        MachineCamera(id: _defaultView, name: _defaultView),
+    ];
+    return PixelPanel(
+      title: 'Live View',
+      child: DropdownButtonFormField<String>(
+        key: ValueKey('default-view:$_defaultView'),
+        initialValue: _defaultView,
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Default Main View'),
+        items: [
+          for (final view in views)
+            DropdownMenuItem(value: view.id, child: Text(view.label)),
+        ],
+        onChanged: _saving
+            ? null
+            : (id) => setState(() => _defaultView = id ?? _defaultView),
+      ),
+    );
+  }
+
+  Widget _networkSection() {
+    return PixelPanel(
+      title: 'Wi-Fi and SSH',
+      child: Column(
         children: [
-          ..._machineSection(),
-          const SizedBox(height: 24),
-          Text('Wi-Fi and SSH', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 12),
           TextField(
             controller: _ssid,
             autocorrect: false,
             decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              labelText: 'Wi-Fi name',
-              helperText: 'Hotspot SSID, such as CrowFeed',
+              labelText: 'Wi-Fi Name',
+              helperText: 'Hotspot name, such as CrowFeed',
             ),
           ),
           const SizedBox(height: 16),
@@ -257,11 +723,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             autocorrect: false,
             enableSuggestions: false,
             decoration: InputDecoration(
-              border: const OutlineInputBorder(),
-              labelText: 'Wi-Fi password',
+              labelText: 'Wi-Fi Password',
               helperText: 'Stored on this phone. At least 8 characters.',
               suffixIcon: IconButton(
-                tooltip: _hidePassword ? 'Show password' : 'Hide password',
+                tooltip: _hidePassword ? 'Show Password' : 'Hide Password',
                 icon: Icon(
                   _hidePassword ? Icons.visibility : Icons.visibility_off,
                 ),
@@ -278,131 +743,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             minLines: _hideSshKey ? 1 : 4,
             maxLines: _hideSshKey ? 1 : 8,
             decoration: InputDecoration(
-              border: const OutlineInputBorder(),
-              labelText: 'SSH private key',
+              labelText: 'SSH Private Key',
               helperText: 'Paste a new operator key. It stays on this phone.',
               suffixIcon: IconButton(
-                tooltip: _hideSshKey ? 'Show key' : 'Hide key',
-                icon: Icon(_hideSshKey ? Icons.visibility : Icons.visibility_off),
+                tooltip: _hideSshKey ? 'Show Key' : 'Hide Key',
+                icon: Icon(
+                  _hideSshKey ? Icons.visibility : Icons.visibility_off,
+                ),
                 onPressed: () => setState(() => _hideSshKey = !_hideSshKey),
               ),
             ),
           ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _savingNetwork ? null : _saveNetwork,
-            child: Text(_savingNetwork ? 'Saving...' : 'Save Wi-Fi and SSH'),
-          ),
-          if (_networkStatus != null) ...[
-            const SizedBox(height: 12),
-            Text(_networkStatus!),
-          ],
         ],
       ),
     );
-  }
-
-  List<Widget> _machineSection() {
-    if (_loading) {
-      return const [
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: 24),
-          child: Center(child: CircularProgressIndicator()),
-        ),
-      ];
-    }
-    final settings = _settings;
-    if (settings == null) {
-      return [
-        Text(_error ?? 'No settings.', textAlign: TextAlign.center),
-      ];
-    }
-    return [
-      Text('Win rate: ${settings.winRate.round()}'),
-      Slider(
-        value: settings.winRate.toDouble().clamp(0, 100),
-        max: 100,
-        divisions: 100,
-        label: '${settings.winRate.round()}',
-        onChanged: _saving
-            ? null
-            : (value) => setState(
-                () => _settings = settings.copyWith(winRate: value.round()),
-              ),
-      ),
-      const SizedBox(height: 8),
-      Text('Foods', style: Theme.of(context).textTheme.titleMedium),
-      for (final food in knownFoods)
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(food),
-          value: settings.foods.contains(food),
-          onChanged: _saving
-              ? null
-              : (value) => _toggleFood(food, value ?? false),
-        ),
-      Text('Winning rules', style: Theme.of(context).textTheme.titleMedium),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Vertical'),
-        value: settings.winVertical,
-        onChanged: _saving
-            ? null
-            : (value) => setState(
-                () => _settings = settings.copyWith(winVertical: value),
-              ),
-      ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Horizontal'),
-        value: settings.winHorizontal,
-        onChanged: _saving
-            ? null
-            : (value) => setState(
-                () => _settings = settings.copyWith(winHorizontal: value),
-              ),
-      ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Diagonal'),
-        value: settings.winDiagonal,
-        onChanged: _saving
-            ? null
-            : (value) => setState(
-                () => _settings = settings.copyWith(winDiagonal: value),
-              ),
-      ),
-      TextField(
-        controller: _cutoff,
-        enabled: !_saving,
-        keyboardType: TextInputType.number,
-        decoration: const InputDecoration(
-          border: OutlineInputBorder(),
-          labelText: 'Total reward cutoff',
-        ),
-      ),
-      const SizedBox(height: 16),
-      TextField(
-        controller: _rolls,
-        enabled: !_saving,
-        keyboardType: TextInputType.number,
-        decoration: const InputDecoration(
-          border: OutlineInputBorder(),
-          labelText: 'Roll limit',
-        ),
-      ),
-      if (_error != null) ...[
-        const SizedBox(height: 16),
-        Text(
-          _error!,
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
-        ),
-      ],
-      const SizedBox(height: 16),
-      FilledButton(
-        onPressed: _saving ? null : _save,
-        child: Text(_saving ? 'Saving...' : 'Save'),
-      ),
-    ];
   }
 }

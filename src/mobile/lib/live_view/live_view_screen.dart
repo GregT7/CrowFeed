@@ -3,22 +3,36 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../demo/dummy_data.dart';
+import '../cache.dart';
 import '../recordings/recordings_client.dart';
+import '../recordings/recordings_screen.dart';
+import '../theme.dart';
 import 'cameras.dart';
 import 'live_session.dart';
 import 'machine_address.dart';
 import 'sound_player.dart';
 
-/// The machine's cameras and microphone, live.
+/// What Live remembers while another tab is open.
+class LiveConnection {
+  Uri? machine;
+  CameraList? views;
+  String? viewId;
+  bool muted = false;
+  bool controlsHidden = false;
+
+  /// True once the operator went back to the connection screen.
+  bool left = false;
+}
+
+/// The machine's cameras, game display, and microphone, live.
 ///
-/// Stories US-L01, US-L02, and US-L03 in `spec/stories.md`. Recording
-/// start/stop uses the same machine recorder as the Recordings tab.
+/// Stories US-L01, US-L02, and US-L03 in `spec/stories.md`.
 class LiveViewScreen extends StatefulWidget {
   const LiveViewScreen({
     super.key,
     this.loadCameras = fetchCameras,
     this.client,
+    this.connection,
   });
 
   /// Loads the machine camera list. Tests can pass a stub.
@@ -28,6 +42,8 @@ class LiveViewScreen extends StatefulWidget {
   /// Used by tests.
   final RecordingsClient? client;
 
+  final LiveConnection? connection;
+
   @override
   State<LiveViewScreen> createState() => _LiveViewScreenState();
 }
@@ -35,22 +51,21 @@ class LiveViewScreen extends StatefulWidget {
 class _LiveViewScreenState extends State<LiveViewScreen> {
   static const _retryDelay = Duration(seconds: 2);
 
+  final _cache = AppCache.instance;
   final _address = TextEditingController();
   final _sound = SoundPlayer();
+  late final LiveConnection _link = widget.connection ?? LiveConnection();
   late final AppLifecycleListener _lifecycle;
 
-  /// The machine being watched, or null when stopped.
-  Uri? _machine;
   LiveSession? _session;
   Timer? _retry;
   Uint8List? _frame;
   bool _lost = false;
-  bool _muted = false;
-  bool _demo = false;
+  bool _connecting = false;
+  bool _picking = false;
   String? _addressError;
-  List<MachineCamera> _cameras = const [];
-  String? _cameraId;
   int _connectGen = 0;
+  double _drag = 0;
 
   RecordingsClient? _recordClient;
   bool _ownsRecordClient = false;
@@ -58,22 +73,37 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   bool _recordBusy = false;
   String? _recordError;
 
+  List<MachineCamera> get _views => _link.views?.cameras ?? const [];
+
   @override
   void initState() {
     super.initState();
     // Phones cut connections in the background, so reconnect on return.
     _lifecycle = AppLifecycleListener(
-      onHide: _disconnect,
+      onHide: () {
+        if (_link.machine != null) _disconnect();
+      },
       onShow: () {
-        if (_machine != null) {
-          _connect();
-          _refreshRecording();
+        if (_link.machine != null) {
+          _stream();
+          _refreshRecording(force: true);
         }
       },
     );
-    loadMachineAddress().then((saved) {
-      if (mounted && _address.text.isEmpty) _address.text = saved;
-    });
+    _resume();
+  }
+
+  Future<void> _resume() async {
+    final saved = await loadMachineAddress();
+    if (!mounted) return;
+    if (_address.text.isEmpty) _address.text = saved;
+    final machine = _link.machine;
+    if (machine != null) {
+      _stream();
+      _openRecorder(machine);
+    } else if (!_link.left && machineUri(saved) != null) {
+      _connect();
+    }
   }
 
   @override
@@ -85,98 +115,89 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     super.dispose();
   }
 
-  void _watch() {
-    final machine = machineUri(_address.text);
-    setState(() {
-      _machine = machine;
-      _lost = false;
-      _demo = false;
-      _addressError = machine == null
-          ? 'Enter an address like 192.168.1.20'
-          : null;
-      _cameras = const [];
-      _cameraId = null;
-      _recordError = null;
-    });
-    if (machine == null) return;
-    FocusScope.of(context).unfocus();
-    saveMachineAddress(_address.text.trim());
-    _connect();
-    _openRecorder(machine);
-  }
-
-  void _stop() {
-    _disconnect();
-    _closeRecorder();
-    setState(() {
-      _machine = null;
-      _frame = null;
-      _demo = false;
-      _cameras = const [];
-      _cameraId = null;
-      _recording = false;
-      _recordBusy = false;
-      _recordError = null;
-    });
-  }
-
-  void _showDemo() {
-    _disconnect();
-    _closeRecorder();
-    setState(() {
-      _demo = true;
-      _machine = null;
-      _frame = null;
-      _lost = false;
-      _addressError = null;
-      _cameras = const [];
-      _cameraId = null;
-      _recording = false;
-      _recordBusy = false;
-      _recordError = null;
-    });
-  }
-
-  void _selectCamera(String? id) {
-    if (id == null || id == _cameraId) return;
-    setState(() {
-      _cameraId = id;
-      _frame = null;
-    });
-    if (_machine != null) _connect();
-  }
-
-  void _connect() {
-    _disconnect();
-    final machine = _machine;
-    if (machine == null) return;
-    final gen = ++_connectGen;
-    unawaited(_startSession(machine, gen));
-  }
-
-  Future<void> _startSession(Uri machine, int gen) async {
-    try {
-      final listed = await widget.loadCameras(machine);
-      if (!mounted || gen != _connectGen || _machine == null) return;
-      setState(() {
-        _cameras = listed.cameras;
-        final ids = listed.cameras.map((camera) => camera.id).toSet();
-        if (_cameraId == null || !ids.contains(_cameraId)) {
-          _cameraId = listed.main.isNotEmpty && ids.contains(listed.main)
-              ? listed.main
-              : (listed.cameras.isEmpty ? null : listed.cameras.first.id);
-        }
-      });
-    } on Exception {
-      // Older machines have no /cameras; /video still serves the default view.
+  Future<void> _connect() async {
+    if (_connecting) return;
+    final typed = _address.text.trim();
+    final machine = machineUri(typed);
+    if (machine == null) {
+      setState(() => _addressError = 'Enter an address like 192.168.1.20');
+      return;
     }
-    if (!mounted || gen != _connectGen || _machine == null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final gen = ++_connectGen;
+    setState(() {
+      _connecting = true;
+      _addressError = null;
+    });
+    try {
+      final views = await widget.loadCameras(machine);
+      final preferred = await loadDefaultView();
+      if (!mounted || gen != _connectGen) return;
+      _cache.write(machine, 'cameras', views.toJson());
+      await saveMachineAddress(typed);
+      if (!mounted || gen != _connectGen) return;
+      setState(() {
+        _connecting = false;
+        _link
+          ..machine = machine
+          ..views = views
+          ..viewId = views.pick(preferred)
+          ..left = false;
+        _lost = false;
+        _frame = null;
+        _recordError = null;
+      });
+      _stream();
+      _openRecorder(machine);
+    } on Exception {
+      if (!mounted || gen != _connectGen) return;
+      setState(() {
+        _connecting = false;
+        _addressError =
+            "Can't reach the machine. Check that CrowFeed is running and "
+            'that this phone is on the same Wi-Fi.';
+      });
+    }
+  }
+
+  void _back() {
+    _disconnect();
+    _closeRecorder();
+    setState(() {
+      _link
+        ..machine = null
+        ..views = null
+        ..viewId = null
+        ..left = true;
+      _frame = null;
+      _picking = false;
+      _recording = false;
+      _recordBusy = false;
+      _recordError = null;
+    });
+  }
+
+  void _selectView(String id) {
+    setState(() {
+      _picking = false;
+      if (id != _link.viewId) {
+        _link.viewId = id;
+        _frame = null;
+      }
+    });
+    _stream();
+  }
+
+  void _stream() {
+    _disconnect();
+    final machine = _link.machine;
+    if (machine == null) return;
     _session = LiveSession(
       machine,
-      cameraId: _cameraId,
+      cameraId: _link.viewId,
       onFrame: _showFrame,
       onSound: (pcm, rate) {
-        if (!_muted) _sound.play(pcm, rate);
+        if (!_link.muted) _sound.play(pcm, rate);
       },
       onLost: _connectionLost,
     )..start();
@@ -196,7 +217,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       _lost = true;
       _frame = null;
     });
-    _retry = Timer(_retryDelay, _connect);
+    _retry = Timer(_retryDelay, _stream);
   }
 
   void _showFrame(Uint8List jpeg) {
@@ -227,11 +248,23 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     _ownsRecordClient = false;
   }
 
-  Future<void> _refreshRecording() async {
+  Future<void> _refreshRecording({bool force = false}) async {
     final client = _recordClient;
     if (client == null) return;
     try {
-      final list = await client.list();
+      final known = force
+          ? null
+          : await _cache.read(
+              client.machine,
+              recordingsCacheKey,
+              RecordingList.fromJson,
+            );
+      final list = known != null && known.fresh
+          ? known.value
+          : await client.list();
+      if (known == null || !known.fresh) {
+        _cache.write(client.machine, recordingsCacheKey, list.toJson());
+      }
       if (!mounted || _recordClient != client) return;
       setState(() {
         _recording = list.recording;
@@ -245,19 +278,20 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   Future<void> _toggleRecord() async {
     final client = _recordClient;
     if (client == null || _recordBusy) return;
+    final starting = !_recording;
     setState(() {
       _recordBusy = true;
       _recordError = null;
     });
     try {
-      if (_recording) {
-        await client.stop();
-      } else {
+      if (starting) {
         await client.start();
+      } else {
+        await client.stop();
       }
-      final list = await client.list();
+      _cache.expire(client.machine, recordingsCacheKey);
       if (!mounted || _recordClient != client) return;
-      setState(() => _recording = list.recording);
+      setState(() => _recording = starting);
     } on Exception catch (error) {
       if (!mounted || _recordClient != client) return;
       setState(() => _recordError = error.toString());
@@ -270,102 +304,241 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final watching = _machine != null || _demo;
+    return _link.machine == null ? _connectScreen() : _liveScreen();
+  }
+
+  Widget _connectScreen() {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Live view'),
-        actions: [
-          IconButton(
-            tooltip: _muted ? 'Turn sound on' : 'Turn sound off',
-            icon: Icon(_muted ? Icons.volume_off : Icons.volume_up),
-            onPressed: () => setState(() => _muted = !_muted),
-          ),
-        ],
-      ),
+      appBar: AppBar(title: const Text('Live View')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          AspectRatio(
-            aspectRatio: 4 / 3,
-            child: ColoredBox(color: Colors.black, child: _picture()),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _address,
-            enabled: !watching,
-            autocorrect: false,
-            keyboardType: TextInputType.url,
-            onSubmitted: (_) => _watch(),
-            decoration: InputDecoration(
-              border: const OutlineInputBorder(),
-              labelText: 'Machine address',
-              helperText: 'The IP address of the Pi or PC running CrowFeed',
-              errorText: _addressError,
-            ),
-          ),
-          if (watching && !_demo && _cameras.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            InputDecorator(
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                labelText: 'Main view',
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  isExpanded: true,
-                  value: _cameras.any((camera) => camera.id == _cameraId)
-                      ? _cameraId
-                      : _cameras.first.id,
-                  items: [
-                    for (final camera in _cameras)
-                      DropdownMenuItem(
-                        value: camera.id,
-                        child: Text(camera.name),
-                      ),
-                  ],
-                  onChanged: _selectCamera,
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: watching ? _stop : _watch,
-            icon: Icon(watching ? Icons.stop : Icons.play_arrow),
-            label: Text(watching ? 'Stop' : 'Watch'),
-          ),
-          if (_machine != null) ...[
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: _recordBusy ? null : _toggleRecord,
-              icon: Icon(
-                _recording ? Icons.stop : Icons.fiber_manual_record,
-              ),
-              label: Text(_recording ? 'Stop recording' : 'Record'),
-            ),
-            if (_recordError != null) ...[
-              const SizedBox(height: 12),
-              Text(_recordError!, textAlign: TextAlign.center),
+          const SizedBox(height: 24),
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              FoodIcon('peanuts', size: 60),
+              FoodIcon('blueberries', size: 60),
+              FoodIcon('grapes', size: 60),
+              FoodIcon('mealworms', size: 60),
             ],
-          ],
-          const SizedBox(height: 8),
-          OutlinedButton(
-            onPressed: watching ? null : _showDemo,
-            child: const Text('Show dummy live view'),
+          ),
+          const SizedBox(height: 24),
+          PixelPanel(
+            title: 'Connect to Machine',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _address,
+                  enabled: !_connecting,
+                  autocorrect: false,
+                  keyboardType: TextInputType.url,
+                  onSubmitted: (_) => _connect(),
+                  decoration: InputDecoration(
+                    labelText: 'Machine IP Address',
+                    hintText: '192.168.1.20',
+                    helperText: 'The address of the Pi or PC running CrowFeed on this Wi-Fi.',
+                    errorText: _addressError,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: _connecting ? null : _connect,
+                  icon: const Icon(Icons.play_arrow),
+                  label: Text(_connecting ? 'Connecting...' : 'Connect'),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _picture() {
-    if (_demo) {
-      return Image.asset(
-        dummyStillAsset,
-        fit: BoxFit.contain,
-        semanticLabel: 'Dummy live picture',
-      );
+  Widget _liveScreen() {
+    final machine = _link.machine!;
+    String? current;
+    for (final view in _views) {
+      if (view.id == _link.viewId) current = view.label;
     }
+    final others = [
+      for (final view in _views)
+        if (view.id != _link.viewId) view,
+    ];
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: _back,
+        ),
+        title: Column(
+          children: [
+            const Text('Main View'),
+            if (current != null)
+              Text(
+                current,
+                key: const Key('current-view'),
+                style: const TextStyle(fontSize: 16, color: Pixel.goldLight),
+              ),
+          ],
+        ),
+      ),
+      body: GestureDetector(
+        key: const Key('live-surface'),
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragStart: (_) => _drag = 0,
+        onHorizontalDragUpdate: (details) => _drag += details.delta.dx,
+        onHorizontalDragEnd: (details) {
+          final speed = details.primaryVelocity ?? 0;
+          if (_drag < -30 || speed < -200) {
+            setState(() => _link.controlsHidden = true);
+          } else if (_drag > 30 || speed > 200) {
+            setState(() => _link.controlsHidden = false);
+          }
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _picture(),
+            if (_recordError != null)
+              Positioned(
+                top: 12,
+                left: 12,
+                right: 12,
+                child: Container(
+                  color: Pixel.ink,
+                  padding: const EdgeInsets.all(8),
+                  child: Text(_recordError!, textAlign: TextAlign.center),
+                ),
+              ),
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              left: _link.controlsHidden ? -80 : 12,
+              bottom: 16,
+              child: IgnorePointer(
+                ignoring: _link.controlsHidden,
+                child: Column(
+                  key: const Key('live-controls'),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _control(
+                      tooltip: _link.muted ? 'Turn Sound On' : 'Turn Sound Off',
+                      icon: _link.muted ? Icons.volume_off : Icons.volume_up,
+                      onPressed: () =>
+                          setState(() => _link.muted = !_link.muted),
+                    ),
+                    if (others.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      _control(
+                        tooltip: 'Change View',
+                        icon: Icons.grid_view,
+                        onPressed: () => setState(() => _picking = true),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    _control(
+                      tooltip: _recording ? 'Stop Recording' : 'Record',
+                      icon: _recording ? Icons.stop : Icons.circle,
+                      color: Pixel.red,
+                      onPressed: _recordBusy ? null : _toggleRecord,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_picking) _picker(machine, others),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _control({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback? onPressed,
+    Color color = Pixel.goldLight,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon),
+      style: IconButton.styleFrom(
+        backgroundColor: Pixel.ink.withValues(alpha: 0.85),
+        foregroundColor: color,
+        disabledForegroundColor: Pixel.muted,
+        fixedSize: const Size(52, 52),
+        shape: const RoundedRectangleBorder(
+          side: BorderSide(color: Pixel.gold, width: 2),
+        ),
+      ),
+    );
+  }
+
+  Widget _picker(Uri machine, List<MachineCamera> others) {
+    return GestureDetector(
+      key: const Key('view-picker'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => _picking = false),
+      onHorizontalDragEnd: (_) {},
+      child: ColoredBox(
+        color: Colors.black.withValues(alpha: 0.75),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Choose a View',
+                  style: TextStyle(fontSize: 26, color: Pixel.goldLight),
+                ),
+                const SizedBox(height: 16),
+                for (final view in others)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: GestureDetector(
+                      key: Key('view-${view.id}'),
+                      onTap: () => _selectView(view.id),
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 360),
+                        decoration: BoxDecoration(
+                          color: Pixel.woodDark,
+                          border: Border.all(color: Pixel.gold, width: 3),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            AspectRatio(
+                              aspectRatio: 16 / 10,
+                              child: _Preview(machine: machine, view: view),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Text(
+                                view.label,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Pixel.cream),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _picture() {
     final frame = _frame;
     if (frame != null) {
       return Image.memory(
@@ -376,23 +549,81 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
       );
     }
-    final message = switch ((_machine, _lost)) {
-      (null, _) => 'Enter the address below, then tap Watch.',
-      (_, false) => 'Connecting...',
-      (_, true) =>
-        "Can't reach the machine. Trying again...\n\n"
-            'Check that CrowFeed is running and that this phone is on the '
-            'same Wi-Fi.',
-    };
+    final message = _lost
+        ? "Can't reach the machine. Trying again...\n\n"
+              'Check that CrowFeed is running and that this phone is on the '
+              'same Wi-Fi.'
+        : 'Connecting...';
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Text(
           message,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.white),
+          style: const TextStyle(color: Pixel.cream),
         ),
       ),
+    );
+  }
+}
+
+/// A live video-only preview of one view.
+class _Preview extends StatefulWidget {
+  const _Preview({required this.machine, required this.view});
+
+  final Uri machine;
+  final MachineCamera view;
+
+  @override
+  State<_Preview> createState() => _PreviewState();
+}
+
+class _PreviewState extends State<_Preview> {
+  late final LiveSession _session;
+  Uint8List? _frame;
+  bool _lost = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _session = LiveSession(
+      widget.machine,
+      cameraId: widget.view.id,
+      onFrame: (jpeg) {
+        final old = _frame;
+        if (old != null) MemoryImage(old).evict();
+        setState(() => _frame = jpeg);
+      },
+      onLost: () => setState(() => _lost = true),
+    )..start();
+  }
+
+  @override
+  void dispose() {
+    _session.close();
+    final frame = _frame;
+    if (frame != null) MemoryImage(frame).evict();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final frame = _frame;
+    return ColoredBox(
+      color: Colors.black,
+      child: frame == null
+          ? Center(
+              child: Text(
+                _lost ? 'No Signal' : 'Loading...',
+                style: const TextStyle(color: Pixel.muted),
+              ),
+            )
+          : Image.memory(
+              frame,
+              gaplessPlayback: true,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            ),
     );
   }
 }

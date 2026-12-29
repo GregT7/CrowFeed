@@ -1,8 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../cache.dart';
+import '../format.dart';
 import '../live_view/live_session.dart';
 import '../live_view/machine_address.dart';
+import '../theme.dart';
 import 'parts_health.dart';
+
+IconData _partIcon(String name) => switch (name) {
+  'display' => Icons.monitor,
+  'speaker' => Icons.speaker,
+  'button' => Icons.radio_button_checked,
+  'camera' => Icons.videocam,
+  'mic' => Icons.mic,
+  'servo' => Icons.precision_manufacturing,
+  _ => Icons.memory,
+};
 
 /// Story US-L13 in `spec/stories.md`.
 class HealthScreen extends StatefulWidget {
@@ -19,6 +32,7 @@ class HealthScreen extends StatefulWidget {
 }
 
 class _HealthScreenState extends State<HealthScreen> {
+  final _cache = AppCache.instance;
   String _savedAddress = '';
   Uri? _machine;
   PartsReport? _report;
@@ -28,10 +42,10 @@ class _HealthScreenState extends State<HealthScreen> {
   @override
   void initState() {
     super.initState();
-    _reload();
+    _reload(force: false);
   }
 
-  Future<void> _reload() async {
+  Future<void> _reload({bool force = true}) async {
     setState(() {
       _loading = true;
       _error = null;
@@ -46,14 +60,28 @@ class _HealthScreenState extends State<HealthScreen> {
         _report = null;
         _loading = false;
         _error = saved.trim().isEmpty
-            ? 'Set the machine address on Live view first.'
+            ? 'Connect to the machine on the Live tab first.'
             : 'The saved machine address cannot be used.';
       });
       return;
     }
+    if (!force) {
+      final known = await _cache.read(machine, 'health', PartsReport.fromJson);
+      if (!mounted) return;
+      if (known != null && known.fresh) {
+        setState(() {
+          _savedAddress = saved;
+          _machine = machine;
+          _report = known.value;
+          _loading = false;
+        });
+        return;
+      }
+    }
     try {
       final load = widget.loadParts ?? fetchPartsHealth;
       final report = await load(machine);
+      _cache.write(machine, 'health', report.toJson());
       if (!mounted) return;
       setState(() {
         _savedAddress = saved;
@@ -90,7 +118,7 @@ class _HealthScreenState extends State<HealthScreen> {
         title: const Text('Health'),
         actions: [
           IconButton(
-            tooltip: 'Run the health check again',
+            tooltip: 'Run the Health Check Again',
             onPressed: _loading ? null : _reload,
             icon: const Icon(Icons.refresh),
           ),
@@ -110,7 +138,7 @@ class _HealthScreenState extends State<HealthScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           ListTile(
-            leading: const Icon(Icons.cancel, color: Colors.red),
+            leading: const Icon(Icons.cancel, color: Pixel.red),
             title: Text(error),
             subtitle: _machine == null
                 ? null
@@ -122,22 +150,38 @@ class _HealthScreenState extends State<HealthScreen> {
     }
     final parts = _report?.parts ?? const <PartHealth>[];
     return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.all(12),
       children: [
         const Padding(
-          padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: Text('Tap a part icon to filter logs.'),
+          padding: EdgeInsets.only(bottom: 12),
+          child: Text('Tap a part to see its logs.'),
         ),
         for (final part in parts)
-          ListTile(
-            key: Key('health-${part.name}'),
-            leading: Icon(
-              part.ok ? Icons.check_circle : Icons.cancel,
-              color: part.ok ? Colors.green : Colors.red,
+          PixelTile(
+            border: part.ok ? Pixel.border : Pixel.red,
+            child: ListTile(
+              key: Key('health-${part.name}'),
+              leading: Icon(
+                _partIcon(part.name),
+                key: Key('health-icon-${part.name}'),
+                color: Pixel.goldLight,
+                size: 32,
+              ),
+              title: Text(titleCase(part.name)),
+              subtitle: Text(part.detail),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    part.ok ? Icons.check_circle : Icons.cancel,
+                    color: part.ok ? Pixel.green : Pixel.red,
+                  ),
+                  const SizedBox(width: 8),
+                  const Icon(Icons.chevron_right),
+                ],
+              ),
+              onTap: () => _onPartTap(part),
             ),
-            title: Text(part.name),
-            subtitle: Text(part.detail),
-            onTap: () => _onPartTap(part),
           ),
       ],
     );

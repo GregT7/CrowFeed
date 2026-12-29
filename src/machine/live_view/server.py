@@ -22,6 +22,8 @@ DEFAULT_RECORDINGS_DIR = REPO_ROOT / "recordings"
 
 AUDIO_MAGIC = b"CFAD"
 MJPEG_BOUNDARY = "crowfeedframe"
+DISPLAY_ID = "display"
+DISPLAY_NAME = "Game Display"
 
 
 def camera_id_of(camera, index: int = 0) -> str:
@@ -87,15 +89,57 @@ class LiveHub:
         self._started = False
         self._frame_listeners = []
         self._audio_listeners = []
+        self._has_display = False
+        self._display_viewers = 0
 
     def list_cameras(self) -> list[dict]:
-        return [
+        views = [
             {"id": camera_id, "name": camera_name_of(self.cameras[camera_id], camera_id)}
             for camera_id in self.camera_order
         ]
+        if self._has_display:
+            views.append({"id": DISPLAY_ID, "name": DISPLAY_NAME})
+        return views
 
     def has_camera(self, camera_id: str) -> bool:
-        return camera_id in self.cameras
+        return camera_id in self.cameras or self.is_display(camera_id)
+
+    def enable_display(self) -> None:
+        """Add the game display as a view fed by publish_display()."""
+        if DISPLAY_ID in self.cameras:
+            return
+        with self._lock:
+            self._frames[DISPLAY_ID] = {"jpeg": b"", "ts": 0.0, "frame_id": 0}
+            self._has_display = True
+
+    def is_display(self, camera_id: str) -> bool:
+        return self._has_display and camera_id == DISPLAY_ID
+
+    def watch_display(self) -> int:
+        """Count a display viewer and return the frame id to wait after."""
+        with self._lock:
+            self._display_viewers += 1
+            if self._display_viewers == 1:
+                return self._frames[DISPLAY_ID]["frame_id"]
+            return 0
+
+    def unwatch_display(self) -> None:
+        with self._lock:
+            self._display_viewers = max(self._display_viewers - 1, 0)
+
+    def display_watched(self) -> bool:
+        with self._lock:
+            return self._display_viewers > 0
+
+    def publish_display(self, jpeg: bytes, timestamp: float) -> None:
+        if not self._has_display or not jpeg:
+            return
+        with self._frame_ready:
+            latest = self._frames[DISPLAY_ID]
+            latest["jpeg"] = jpeg
+            latest["ts"] = timestamp
+            latest["frame_id"] += 1
+            self._frame_ready.notify_all()
 
     def start(self) -> None:
         if self._started:
@@ -262,6 +306,7 @@ def create_app(
     get_settings=None,
     put_settings=None,
     mock=None,
+    get_stock=None,
 ) -> Flask:
     """Serve these cameras and mic. shutdown_app() closes them."""
     hub = LiveHub(camera, mic, cameras=cameras)
@@ -282,6 +327,7 @@ def create_app(
     if recorder.capture_screen:
         recorder.screen_width = int(getattr(display, "width", 1024) or 1024)
         recorder.screen_height = int(getattr(display, "height", 600) or 600)
+        hub.enable_display()
     hub.add_frame_listener(recorder.add_frame)
     hub.add_audio_listener(recorder.add_audio)
 
@@ -299,21 +345,36 @@ def create_app(
     if recorder.capture_speaker:
         audio.add_play_listener(on_speaker_play)
 
-    def grab_screen() -> None:
-        if not recorder.capture_screen or not recorder.recording():
+    def grab_screen(record: bool = True) -> None:
+        if not recorder.capture_screen:
+            return
+        recording = recorder.recording()
+        if not recording and not hub.display_watched():
             return
         try:
             jpeg = display.snapshot_jpeg()
         except Exception:
             jpeg = b""
         if jpeg:
-            recorder.add_screen_frame(jpeg, time.time())
+            timestamp = time.time()
+            hub.publish_display(jpeg, timestamp)
+            if recording and record:
+                recorder.add_screen_frame(jpeg, timestamp)
 
     def pump_screen() -> None:
-        interval = 1.0 / max(float(recorder.fps), 1.0)
+        record_every = 1.0 / max(float(recorder.fps), 1.0)
+        next_record = 0.0
         while not capture_stop.is_set() and not hub.stopped():
             started = time.time()
-            grab_screen()
+            # Live viewers get a smoother stream; recordings keep their own rate.
+            interval = min(record_every, 1.0 / 20.0) if hub.display_watched() else record_every
+            record = interval == record_every or started >= next_record
+            if record:
+                next_record = max(next_record + record_every, started)
+            try:
+                grab_screen(record)
+            except Exception:
+                pass
             remaining = interval - (time.time() - started)
             if remaining > 0:
                 capture_stop.wait(remaining)
@@ -408,20 +469,42 @@ def create_app(
             return jsonify({"ok": False, "error": str(exc)}), 500
         return jsonify(saved)
 
+    @app.route("/stock")
+    def stock():
+        payload = get_stock() if get_stock is not None else None
+        if payload is None:
+            return jsonify({"ok": False, "error": "stock is not available"}), 503
+        return jsonify({"ok": True, **payload})
+
     @app.route("/video")
     def video():
         camera_id = (request.args.get("camera") or hub.default_camera_id).strip()
         if not hub.has_camera(camera_id):
             return jsonify({"ok": False, "error": "unknown camera", "camera": camera_id}), 404
+        is_display = hub.is_display(camera_id)
 
         def generate():
-            last_id = 0
+            if not is_display:
+                yield from frames(0)
+                return
+            last_id = hub.watch_display()
+            try:
+                yield from frames(last_id)
+            finally:
+                hub.unwatch_display()
+
+        def frames(last_id: int):
             while not hub.stopped():
                 jpeg, timestamp, frame_id = hub.wait_frame(
                     last_id, timeout=1.0, camera_id=camera_id
                 )
-                if not jpeg or frame_id == last_id:
+                if not jpeg:
                     continue
+                if frame_id == last_id:
+                    # Resend the display frame so clients do not time out.
+                    if not is_display or hub.stopped():
+                        continue
+                    timestamp = time.time()
                 last_id = frame_id
                 header = (
                     f"--{MJPEG_BOUNDARY}\r\n"
@@ -442,6 +525,7 @@ def create_app(
         event_type = (request.args.get("event_type") or request.args.get("type") or "").strip() or None
         text = (request.args.get("text") or request.args.get("q") or "").strip() or None
         since = (request.args.get("since") or "").strip() or None
+        until = (request.args.get("until") or "").strip() or None
         part = (request.args.get("part") or "").strip() or None
         limit_raw = request.args.get("limit")
         limit = None
@@ -450,7 +534,7 @@ def create_app(
                 limit = int(limit_raw)
             except ValueError:
                 return None, (jsonify({"ok": False, "error": "limit must be an integer"}), 400)
-        return (event_type, text, since, limit, part), None
+        return (event_type, text, since, limit, part, until), None
 
     def _current_stats():
         store = app.config.get("CROWFEED_STORE")
@@ -461,7 +545,7 @@ def create_app(
             sample = read_stats()
         return sample
 
-    def _log_snapshot(event_type, text, since, limit, part=None):
+    def _log_snapshot(event_type, text, since, limit, part=None, until=None):
         store = app.config.get("CROWFEED_STORE")
         events = []
         if store is not None:
@@ -469,6 +553,7 @@ def create_app(
                 event_type=event_type,
                 text=text,
                 since=since,
+                until=until,
                 limit=limit,
                 part=part,
             )
@@ -493,8 +578,7 @@ def create_app(
         parsed, error = _parse_log_query()
         if error is not None:
             return error
-        event_type, text, since, limit, part = parsed
-        snapshot = _log_snapshot(event_type, text, since, limit, part)
+        snapshot = _log_snapshot(*parsed)
         return jsonify({"ok": True, "part": snapshot["part"], "events": snapshot["events"]})
 
     @app.route("/logs/stats")
@@ -514,12 +598,10 @@ def create_app(
         parsed, error = _parse_log_query()
         if error is not None:
             return error
-        event_type, text, since, limit, part = parsed
-
         def generate():
             last = None
             while not log_stop.is_set() and not hub.stopped():
-                payload = _log_snapshot(event_type, text, since, limit, part)
+                payload = _log_snapshot(*parsed)
                 encoded = json.dumps(payload, separators=(",", ":"), default=str)
                 if encoded != last:
                     yield f"data: {encoded}\n\n"

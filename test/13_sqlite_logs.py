@@ -9,7 +9,9 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -122,6 +124,24 @@ def main() -> int:
         later = store.query_events(since=first["timestamp"])
         check("filter since includes first", any(event["timestamp"] == first["timestamp"] for event in later), str(later))
 
+        readable = store.query_events(text="Round Win")
+        check("filter readable name", [event["event_type"] for event in readable] == ["round_win"], str(readable))
+        raw_name = store.query_events(text="round_w")
+        check("filter raw name", [event["event_type"] for event in raw_name] == ["round_win"], str(raw_name))
+
+        ranged = Store(tmp_path / "range.sqlite")
+        try:
+            for hour, kind in ((10, "a"), (11, "b"), (12, "c")):
+                ranged.insert_event({"timestamp": f"2026-12-29T{hour}:00:00.123456+00:00", "event_type": kind})
+            hits = ranged.query_events(since="2026-12-29T11:00:00.123456Z", until="2026-12-29T11:00:00.123456Z")
+            check("range with Z", [event["event_type"] for event in hits] == ["b"], str(hits))
+            hits = ranged.query_events(since="2026-12-29T05:00:00-06:00", until="2026-12-29T13:30:00+02:00")
+            check("range with offsets", [event["event_type"] for event in hits] == ["b"], str(hits))
+            hits = ranged.query_events(until="2026-12-29T10:30:00Z")
+            check("filter until", [event["event_type"] for event in hits] == ["a"], str(hits))
+        finally:
+            ranged.close()
+
         sampler = StatsSampler(store, interval_s=30, mock=True)
         sampler.sample_once()
         latest = store.latest_stats()
@@ -170,6 +190,25 @@ def main() -> int:
             check("GET /logs limit", len(one.get("events") or []) == 1, str(one))
             since = read_json(base + "/logs?since=" + first["timestamp"])
             check("GET /logs since", len(since.get("events") or []) >= 1, str(since))
+            start = datetime.fromisoformat(first["timestamp"])
+            before = (start - timedelta(seconds=1)).astimezone(timezone(timedelta(hours=-6)))
+            after = (start + timedelta(hours=1)).astimezone(timezone.utc)
+            empty = read_json(base + "/logs?" + urllib.parse.urlencode({"until": before.isoformat()}))
+            check("GET /logs until excludes later", empty.get("events") == [], str(empty))
+            window = read_json(
+                base
+                + "/logs?"
+                + urllib.parse.urlencode(
+                    {"since": before.isoformat(), "until": after.isoformat().replace("+00:00", "Z")}
+                )
+            )
+            check("GET /logs range", len(window.get("events") or []) == 3, str(window))
+            named = read_json(base + "/logs?text=round%20win")
+            check(
+                "GET /logs readable name",
+                [event["event_type"] for event in named.get("events") or []] == ["round_win"],
+                str(named),
+            )
             stats = read_json(base + "/logs/stats")
             check("GET /logs/stats ok", stats.get("ok") is True, str(stats))
             check("GET /logs/stats temperature", stats.get("temperature_c") == WINDOWS_TEMPERATURE_C, str(stats))

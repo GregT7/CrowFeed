@@ -15,6 +15,34 @@ class WavPcm {
   final Uint8List pcm;
 }
 
+/// The JPEG frames of a CrowFeed MJPEG AVI, or an empty list.
+List<Uint8List> parseAviFrames(Uint8List data) {
+  String tag(int at) => String.fromCharCodes(data, at, at + 4);
+  var movi = -1;
+  for (var i = 0; i + 4 <= data.length; i++) {
+    if (data[i] == 0x6d && tag(i) == 'movi') {
+      movi = i;
+      break;
+    }
+  }
+  if (movi < 0) return const [];
+  final view = ByteData.sublistView(data);
+  final frames = <Uint8List>[];
+  var pos = movi + 4;
+  while (pos + 8 <= data.length) {
+    final chunk = tag(pos);
+    if (chunk == 'idx1' || chunk == 'RIFF') break;
+    final size = view.getUint32(pos + 4, Endian.little);
+    final start = pos + 8;
+    if (start + size > data.length) break;
+    if (chunk == '00dc' || chunk == '00db') {
+      frames.add(Uint8List.sublistView(data, start, start + size));
+    }
+    pos = start + size + size % 2;
+  }
+  return frames;
+}
+
 /// Reads a PCM WAV. Returns null if the bytes are not a usable recording.
 WavPcm? parseWav(Uint8List data) {
   if (data.length < 12) return null;

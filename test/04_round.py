@@ -373,6 +373,16 @@ def main() -> int:
         check("cutoff rests on out of food", display.calls[-1] == ("out_of_food", False), str(display.calls[-1]))
 
     with tempfile.TemporaryDirectory() as tmp:
+        ctrl, display, audio, button, servo, log = _controller(tmp, lock_during_sound=True)
+        ctrl._play("busy")
+        audio.cues.clear()
+        _play(ctrl, button, LOSE_GRID)
+        check("button locked during a sound", ctrl.rounds_played == 0 and audio.cues == [], str(audio.cues))
+        ctrl._sound_until = 0.0
+        _play(ctrl, button, LOSE_GRID)
+        check("button works after the sound", ctrl.rounds_played == 1 and not ctrl._sounding())
+
+    with tempfile.TemporaryDirectory() as tmp:
         ctrl, display, audio, button, servo, log = _controller(tmp)
         servo.fail_next = True
         _play(ctrl, button, ROW_GRID)

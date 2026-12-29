@@ -19,6 +19,19 @@ SETTINGS_KEYS = (
     "roll_limit",
 )
 
+# Machine settings the app can also change: key -> (default, lowest, highest).
+MACHINE_SETTINGS = {
+    "starting_stock": (10, 1, 1000),
+    "display_width": (1024, 640, 3840),
+    "display_height": (600, 400, 2160),
+    "spin_ms": (7000, 500, 30000),
+    "column_stop_gap_ms": (2000, 0, 10000),
+    "result_pause_ms": (2000, 0, 30000),
+    "win_highlight_ms": (6000, 0, 60000),
+    "win_popup_ms": (10000, 0, 60000),
+    "debounce_ms": (50, 0, 1000),
+}
+
 
 def load_config(path=None) -> dict:
     """Load config.json from the repo root, or from an explicit path.
@@ -55,6 +68,8 @@ def operator_settings(config: dict) -> dict:
         "win_diagonal": bool(config.get("win_diagonal", False)),
         "total_reward_cutoff": int(config.get("total_reward_cutoff", 40)),
         "roll_limit": int(config.get("roll_limit", 10)),
+        **{key: int(config.get(key, default)) for key, (default, _, _) in MACHINE_SETTINGS.items()},
+        "mute": bool(config.get("mute", False)),
     }
 
 
@@ -113,7 +128,23 @@ def normalize_settings(payload, current: dict | None = None) -> dict:
         "win_diagonal": diagonal,
         "total_reward_cutoff": cutoff,
         "roll_limit": roll_limit,
+        **{key: _machine_setting(key, payload, base) for key in MACHINE_SETTINGS},
+        "mute": _as_bool(payload.get("mute", base["mute"]), "mute"),
     }
+
+
+def _machine_setting(key: str, payload: dict, base: dict) -> int:
+    if key not in payload:
+        return base[key]
+    _, low, high = MACHINE_SETTINGS[key]
+    value = payload[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
+        raise ValueError(f"{key} must be a whole number")
+    value = int(value)
+    # A value already in use stays valid even when it sits outside the range.
+    if value != base[key] and not low <= value <= high:
+        raise ValueError(f"{key} must be from {low} to {high}")
+    return value
 
 
 def _as_number(value):

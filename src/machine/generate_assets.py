@@ -11,8 +11,10 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from big_foods import draw_big_food, white_outline
 from config import REPO_ROOT
 from slot_game import timeline
+from small_foods import draw_small_food
 
 ASSETS = REPO_ROOT / "assets"
 FOODS_DIR = ASSETS / "foods"
@@ -23,6 +25,7 @@ SAMPLE_RATE = 44100
 
 def _ensure_dirs() -> None:
     FOODS_DIR.mkdir(parents=True, exist_ok=True)
+    (FOODS_DIR / "small").mkdir(parents=True, exist_ok=True)
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -36,16 +39,7 @@ def _circle(draw: ImageDraw.ImageDraw, xy, fill, outline=None, width=1) -> None:
 
 
 def draw_peanuts() -> Image.Image:
-    image, draw = _new_symbol()
-    # Two tan shells with a darker waist, readable at small size.
-    draw.ellipse((38, 78, 128, 188), fill=(214, 164, 86, 255), outline=(120, 72, 28, 255), width=6)
-    draw.ellipse((118, 68, 218, 186), fill=(226, 178, 98, 255), outline=(120, 72, 28, 255), width=6)
-    draw.ellipse((108, 108, 148, 156), fill=(168, 112, 48, 255))
-    draw.arc((52, 96, 112, 168), 200, 340, fill=(160, 104, 42, 255), width=4)
-    draw.arc((140, 90, 204, 164), 200, 340, fill=(160, 104, 42, 255), width=4)
-    draw.ellipse((70, 100, 92, 118), fill=(244, 214, 150, 180))
-    draw.ellipse((156, 92, 180, 112), fill=(244, 214, 150, 180))
-    return image
+    return draw_big_food("peanuts")
 
 
 def draw_blueberries() -> Image.Image:
@@ -62,49 +56,15 @@ def draw_blueberries() -> Image.Image:
         cx = (hx0 + hx1) // 2
         cy = hy0 + 10
         draw.polygon([(cx, cy - 10), (cx - 8, cy + 4), (cx + 8, cy + 4)], fill=(34, 92, 48, 255))
-    return image
+    return white_outline(image, 6)
 
 
 def draw_grapes() -> Image.Image:
-    image, draw = _new_symbol()
-    draw.polygon([(128, 28), (118, 58), (138, 58)], fill=(46, 120, 52, 255))
-    draw.line((128, 56, 128, 86), fill=(46, 120, 52, 255), width=6)
-    positions = [
-        (128, 92),
-        (100, 118),
-        (156, 118),
-        (78, 150),
-        (128, 150),
-        (178, 150),
-        (100, 184),
-        (156, 184),
-        (128, 214),
-    ]
-    for i, (cx, cy) in enumerate(positions):
-        r = 26 if i else 24
-        color = (132, 52, 168, 255) if i % 2 == 0 else (112, 40, 150, 255)
-        _circle(draw, (cx - r, cy - r, cx + r, cy + r), color, outline=(62, 18, 88, 255), width=4)
-        _circle(draw, (cx - 10, cy - 12, cx - 2, cy - 4), (210, 170, 230, 190))
-    return image
+    return draw_big_food("grapes")
 
 
 def draw_mealworms() -> Image.Image:
-    image, draw = _new_symbol()
-    # Segmented larva, high-contrast gold on transparent.
-    points = []
-    for i in range(18):
-        t = i / 17.0
-        x = 40 + t * 176
-        y = 128 + math.sin(t * math.pi * 1.6) * 28
-        points.append((x, y))
-    for i, (x, y) in enumerate(points):
-        r = 16 if 0 < i < 17 else 13
-        fill = (232, 188, 64, 255) if i % 2 == 0 else (206, 150, 36, 255)
-        _circle(draw, (x - r, y - r, x + r, y + r), fill, outline=(120, 78, 16, 255), width=3)
-    hx, hy = points[-1]
-    _circle(draw, (hx - 14, hy - 14, hx + 16, hy + 14), (196, 132, 28, 255), outline=(90, 54, 10, 255), width=3)
-    _circle(draw, (hx + 2, hy - 6, hx + 8, hy), (40, 24, 8, 255))
-    return image
+    return draw_big_food("mealworms")
 
 
 FOOD_DRAWERS = {
@@ -132,26 +92,34 @@ def _font(size: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
+def _pixelated(image: Image.Image, block: int) -> Image.Image:
+    """Snap an image onto a coarse pixel grid with hard edges."""
+    w, h = image.size
+    small = image.resize((w // block, h // block), Image.NEAREST)
+    return small.resize((w, h), Image.NEAREST)
+
+
 def draw_lose() -> Image.Image:
-    image = Image.new("RGBA", (640, 160), (0, 0, 0, 0))
+    image = Image.new("RGBA", (160, 40), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    draw.rectangle((8, 8, 631, 151), fill=(42, 24, 16, 255), outline=(232, 188, 64, 255), width=8)
-    draw.rectangle((20, 20, 619, 139), outline=(120, 62, 28, 255), width=4)
-    draw.text((168, 48), "NO MATCH", font=_font(56), fill=(255, 230, 160, 255))
-    return image
+    draw.fontmode = "1"
+    draw.rectangle((2, 2, 157, 37), fill=(42, 24, 16, 255), outline=(232, 188, 64, 255), width=2)
+    draw.rectangle((5, 5, 154, 34), outline=(120, 62, 28, 255), width=1)
+    draw.text((80, 20), "NO MATCH", font=_font(16), fill=(255, 230, 160, 255), anchor="mm")
+    return image.resize((640, 160), Image.NEAREST)
 
 
 def draw_out_of_food() -> Image.Image:
     image = Image.new("RGBA", (900, 420), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     # High-contrast empty bowl plus a bold X so the stop state is crow-readable.
-    draw.rectangle((24, 16, 876, 404), fill=(48, 12, 12, 255), outline=(255, 214, 64, 255), width=12)
-    draw.ellipse((70, 150, 390, 390), fill=(28, 18, 12, 255), outline=(255, 220, 40, 255), width=14)
-    draw.ellipse((110, 190, 350, 300), fill=(12, 8, 6, 255), outline=(255, 220, 40, 255), width=8)
+    draw.rectangle((24, 16, 876, 404), fill=(48, 12, 12, 255), outline=(255, 214, 64, 255), width=20)
+    draw.ellipse((70, 150, 390, 390), fill=(28, 18, 12, 255), outline=(255, 220, 40, 255), width=20)
+    draw.ellipse((110, 190, 350, 300), fill=(12, 8, 6, 255), outline=(255, 220, 40, 255), width=12)
     draw.polygon([(90, 210), (370, 210), (340, 250), (120, 250)], fill=(255, 220, 40, 255))
-    draw.line((470, 70, 820, 360), fill=(230, 36, 36, 255), width=36)
-    draw.line((820, 70, 470, 360), fill=(230, 36, 36, 255), width=36)
-    return image
+    draw.line((470, 70, 820, 360), fill=(230, 36, 36, 255), width=40)
+    draw.line((820, 70, 470, 360), fill=(230, 36, 36, 255), width=40)
+    return _pixelated(image, 10)
 
 
 def _envelope(n: int, attack: float, release: float) -> list[float]:
@@ -323,17 +291,24 @@ def cue_start() -> list[int]:
         for i, freq in enumerate((392.0, 440.0, 523.25, 587.33))
     ]
     chord = [
-        _silence(timeline.START_CHORD_S) + _tone(freq, 1.9, volume=0.22, attack=0.01, release=0.7, wave_name="sine")
+        _silence(timeline.START_CHORD_S) + _tone(freq, 1.8, volume=0.22, attack=0.01, release=0.7, wave_name="sine")
         for freq in (783.99, 987.77, 1174.66)
     ]
     return _mix(*notes, _silence(timeline.START_OPEN_S) + _sweep(150.0, 480.0, timeline.SHUTTER_S, 0.24), *chord)
 
 
 def cue_count() -> list[int]:
-    return _mix(
-        _tone(740, timeline.COUNT_SOUND_S, volume=0.34, attack=0.004, release=0.8, wave_name="sine"),
-        _tone(1480, 0.7 * timeline.COUNT_SOUND_S, volume=0.12, attack=0.002, release=0.7, wave_name="sine"),
-    )
+    # A soft, low wooden pluck that fades out quickly.
+    n = int(SAMPLE_RATE * timeline.COUNT_SOUND_S)
+    samples = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        attack = min(1.0, t / 0.006)
+        fade = max(0.0, 1.0 - i / n)
+        body = math.sin(2.0 * math.pi * 392.0 * t) * math.exp(-t * 22.0)
+        overtone = 0.25 * math.sin(2.0 * math.pi * 784.0 * t) * math.exp(-t * 45.0)
+        samples.append(int((body + overtone) * attack * fade * 0.3 * 32767))
+    return samples
 
 
 def cue_end() -> list[int]:
@@ -347,7 +322,7 @@ def cue_end() -> list[int]:
         + _tone(freq, timeline.FOOD_NOTE_S, volume=0.38, attack=0.01, release=0.6, wave_name="triangle")
         for i, freq in enumerate((587.33, 523.25, 440.0, 392.0))
     ]
-    last = _silence(timeline.END_DIM_S) + _tone(196.0, 2.3, volume=0.42, attack=0.02, release=0.75, wave_name="triangle")
+    last = _silence(timeline.END_DIM_S) + _tone(196.0, 2.2, volume=0.42, attack=0.02, release=0.75, wave_name="triangle")
     return _mix(_silence(timeline.END_CLOSE_S) + _sweep(480.0, 150.0, timeline.SHUTTER_S, 0.24), thud, *notes, last)
 
 
@@ -390,6 +365,10 @@ def generate_all(force: bool = False, timed: bool = False) -> list[Path]:
             written.append(path)
         elif force:
             written.append(path)
+        small = FOODS_DIR / "small" / f"{food}.png"
+        if force or not small.is_file():
+            draw_small_food(food).save(small)
+            written.append(small)
 
     extras = {
         ASSETS / "win_outline.png": draw_win_outline,

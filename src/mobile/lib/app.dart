@@ -5,6 +5,7 @@ import 'live_view/live_view_screen.dart';
 import 'logs/logs_screen.dart';
 import 'recordings/recordings_screen.dart';
 import 'settings/settings_screen.dart';
+import 'theme.dart';
 
 /// The app's theme, with [HomeShell] as its only page.
 class CrowFeedApp extends StatelessWidget {
@@ -14,18 +15,11 @@ class CrowFeedApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'CrowFeed',
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
+      debugShowCheckedModeBanner: false,
+      theme: pixelTheme(),
       home: const HomeShell(),
     );
   }
-
-  ThemeData _theme(Brightness brightness) => ThemeData(
-    colorScheme: ColorScheme.fromSeed(
-      seedColor: Colors.amber,
-      brightness: brightness,
-    ),
-  );
 }
 
 /// The bottom navigation bar and the screen picked in it.
@@ -37,8 +31,9 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  final _live = LiveConnection();
   int _selected = 0;
-  String? _logsPart;
+  String _logsPart = '';
 
   void _filterLogs(String part) {
     setState(() {
@@ -47,26 +42,26 @@ class _HomeShellState extends State<HomeShell> {
     });
   }
 
-  void _clearLogsFilter() {
-    setState(() => _logsPart = null);
-  }
-
   Widget _screen() {
     switch (_selected) {
       case 1:
         return const RecordingsScreen();
       case 2:
         return LogsScreen(
-          key: ValueKey(_logsPart ?? ''),
           partFilter: _logsPart,
-          onClearFilter: _logsPart == null ? null : _clearLogsFilter,
+          onPartChanged: (part) => _logsPart = part,
         );
       case 3:
         return HealthScreen(onFilterLogs: _filterLogs);
       case 4:
-        return const SettingsScreen();
+        return SettingsScreen(
+          onDefaultView: (id) {
+            final views = _live.views;
+            if (views != null) _live.viewId = views.pick(id);
+          },
+        );
       default:
-        return const LiveViewScreen();
+        return LiveViewScreen(connection: _live);
     }
   }
 
@@ -74,19 +69,33 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: _screen(),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selected,
-        onDestinationSelected: (index) => setState(() => _selected = index),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.videocam), label: 'Live'),
-          NavigationDestination(icon: Icon(Icons.folder), label: 'Recordings'),
-          NavigationDestination(icon: Icon(Icons.list_alt), label: 'Logs'),
-          NavigationDestination(
-            icon: Icon(Icons.health_and_safety),
-            label: 'Health',
+      bottomNavigationBar: DecoratedBox(
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Pixel.gold, width: 3)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: NavigationBar(
+            selectedIndex: _selected,
+            onDestinationSelected: (index) => setState(() => _selected = index),
+            destinations: const [
+              NavigationDestination(icon: Icon(Icons.videocam), label: 'Live'),
+              NavigationDestination(
+                icon: Icon(Icons.folder),
+                label: 'Recordings',
+              ),
+              NavigationDestination(icon: Icon(Icons.list_alt), label: 'Logs'),
+              NavigationDestination(
+                icon: Icon(Icons.health_and_safety),
+                label: 'Health',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.settings),
+                label: 'Settings',
+              ),
+            ],
           ),
-          NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
-        ],
+        ),
       ),
     );
   }

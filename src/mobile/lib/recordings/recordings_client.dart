@@ -55,12 +55,13 @@ class RecordingsClient {
   }
 
   Future<Uint8List> playbackAudio(String folder) {
-    return _bytes(
-      '/recordings/${Uri.encodeComponent(folder)}/playback/audio',
-    );
+    return _bytes('/recordings/${Uri.encodeComponent(folder)}/playback/audio');
   }
 
-  Future<ExportResult> exportCombined(String folder, List<String> sources) async {
+  Future<ExportResult> exportCombined(
+    String folder,
+    List<String> sources,
+  ) async {
     final payload = await _json('POST', '/recordings/export', {
       'folder': folder,
       'sources': sources,
@@ -99,7 +100,9 @@ class RecordingsClient {
     final text = await utf8.decodeStream(response);
     final payload = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
     if (payload is! Map<String, dynamic>) {
-      throw const HttpException('The machine sent a recording reply that is not JSON');
+      throw const HttpException(
+        'The machine sent a recording reply that is not JSON',
+      );
     }
     if (response.statusCode != HttpStatus.ok || payload['ok'] == false) {
       throw HttpException(
@@ -134,6 +137,12 @@ class RecordingList {
   final String? current;
   final List<RecordingFolder> folders;
 
+  Map<String, dynamic> toJson() => {
+    'recording': recording,
+    'current': current,
+    'folders': [for (final folder in folders) folder.toJson()],
+  };
+
   factory RecordingList.fromJson(Map<String, dynamic> json) {
     final folders = <RecordingFolder>[];
     for (final item in json['folders'] as List? ?? const []) {
@@ -165,6 +174,20 @@ class RecordingFolder {
   final String updated;
   final String mainStill;
   final List<RecordingFile> files;
+
+  /// Identifies saved media for this recording, even after a rename.
+  String mediaKey(String what, [int size = 0]) => 'media:$created:$what:$size';
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'created': created,
+    'updated': updated,
+    'main_still': mainStill,
+    'files': [
+      for (final file in files)
+        {'name': file.name, 'kind': file.kind, 'size': file.size},
+    ],
+  };
 
   factory RecordingFolder.fromJson(Map<String, dynamic> json) {
     final files = <RecordingFile>[];
@@ -234,6 +257,23 @@ class PlaybackInfo {
   final String? mic;
   final String? logs;
 
+  Map<String, dynamic> toJson() => {
+    'folder': folder,
+    'fps': fps,
+    'frame_count': frameCount,
+    'duration': duration,
+    'sample_rate': sampleRate,
+    'channels': channels,
+    'sample_width': sampleWidth,
+    'video_start': videoStart,
+    'audio_start': audioStart,
+    'has_video': hasVideo,
+    'has_audio': hasAudio,
+    'camera': camera,
+    'mic': mic,
+    'logs': logs,
+  };
+
   factory PlaybackInfo.fromJson(Map<String, dynamic> json) {
     return PlaybackInfo(
       folder: json['folder'] as String? ?? '',
@@ -272,7 +312,8 @@ class ExportResult {
       folder: json['folder'] as String? ?? '',
       file: json['file'] as String? ?? 'combined.zip',
       sources: [
-        for (final item in json['sources'] as List? ?? const []) item.toString(),
+        for (final item in json['sources'] as List? ?? const [])
+          item.toString(),
       ],
       size: (json['size'] as num?)?.toInt() ?? 0,
     );

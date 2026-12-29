@@ -29,7 +29,7 @@ class LiveSession {
   LiveSession(
     this.machine, {
     required this.onFrame,
-    required this.onSound,
+    this.onSound,
     required this.onLost,
     this.cameraId,
   });
@@ -42,8 +42,8 @@ class LiveSession {
   /// A JPEG picture.
   final void Function(Uint8List jpeg) onFrame;
 
-  /// A short piece of 16-bit mono sound.
-  final void Function(Uint8List pcm, int sampleRate) onSound;
+  /// A short piece of 16-bit mono sound. Null streams video only.
+  final void Function(Uint8List pcm, int sampleRate)? onSound;
 
   /// Called once if the connection fails or drops, but not after [close].
   final void Function() onLost;
@@ -56,7 +56,7 @@ class LiveSession {
 
   void start() {
     _run(_readVideo);
-    _run(_readAudio);
+    if (onSound != null) _run(_readAudio);
   }
 
   void close() {
@@ -117,7 +117,7 @@ class LiveSession {
         throw const FormatException('Expected CFAD at the start of the sound');
       }
       final pcm = await reader.take(header.getUint32(16, Endian.little));
-      if (!_closed) onSound(pcm, rate);
+      if (!_closed) onSound?.call(pcm, rate);
     }
   }
 }

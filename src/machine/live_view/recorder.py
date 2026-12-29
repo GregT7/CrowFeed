@@ -32,6 +32,7 @@ SPEAKER_CUES_NAME = "speaker.jsonl"
 SCREEN_NAME = "screen.avi"
 SCREEN_STILL_NAME = "screen.jpg"
 GAPS = ("speaker", "screen")
+COUNTER_NAME = ".counter"
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,79}$")
 _RESERVED = {
@@ -519,7 +520,7 @@ class Recorder:
         folders = []
         if self.recordings_dir.is_dir():
             for path in self.recordings_dir.iterdir():
-                if path.is_dir():
+                if path.is_dir() and path.name != COUNTER_NAME:
                     folders.append(self._folder_info(path))
         folders.sort(key=lambda item: item.get("created") or "", reverse=True)
         return {
@@ -808,13 +809,17 @@ class Recorder:
             dest.write_text("", encoding="utf-8")
 
     def _new_folder_name(self) -> str:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        name = stamp
-        index = 2
-        while (self.recordings_dir / name).exists():
-            name = f"{stamp}_{index}"
-            index += 1
-        return name
+        counter = self.recordings_dir / COUNTER_NAME
+        try:
+            number = max(int(counter.read_text(encoding="utf-8").strip()), 0)
+        except (OSError, ValueError):
+            number = 0
+        taken = {path.name.lower() for path in self.recordings_dir.iterdir()}
+        number += 1
+        while f"recording {number}" in taken:
+            number += 1
+        counter.write_text(str(number), encoding="utf-8")
+        return f"Recording {number}"
 
     def _folder_path(self, folder: str) -> Path:
         path = self.recordings_dir / safe_name(folder)

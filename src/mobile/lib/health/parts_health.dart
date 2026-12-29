@@ -29,6 +29,14 @@ class PartsReport {
   final bool ok;
   final List<PartHealth> parts;
 
+  Map<String, dynamic> toJson() => {
+    'ok': ok,
+    'parts': [
+      for (final part in parts)
+        {'name': part.name, 'ok': part.ok, 'detail': part.detail},
+    ],
+  };
+
   factory PartsReport.fromJson(Map<String, dynamic> json) {
     final raw = json['parts'];
     final parts = <PartHealth>[];

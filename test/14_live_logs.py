@@ -8,7 +8,9 @@ import socket
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -96,6 +98,7 @@ def main() -> int:
                 "result_pause_ms": 10,
                 "win_highlight_ms": 10,
                 "win_popup_ms": 10,
+                "lock_during_sound": False,
                 "start_ms": 20,
                 "end_ms": 20,
                 "roll_count_step_ms": 1,
@@ -163,6 +166,32 @@ def main() -> int:
                 check("stream keeps event_type filter", kinds and all(kind == "round_win" for kind in kinds), str(kinds))
             finally:
                 filtered.close()
+
+            session = next(event for event in first["events"] if event.get("event_type") == "session_start")
+            started = datetime.fromisoformat(session["timestamp"])
+            offset = timezone(timedelta(hours=-6))
+            query = urllib.parse.urlencode(
+                {
+                    "since": (started - timedelta(seconds=1)).astimezone(offset).isoformat(),
+                    "until": started.isoformat().replace("+00:00", "Z"),
+                    "text": "session start",
+                }
+            )
+            ranged = urllib.request.urlopen(base + "/logs/stream?" + query, timeout=8)
+            try:
+                snap = read_sse_payload(ranged)
+                kinds = [event.get("event_type") for event in snap.get("events") or []]
+                check("stream keeps range and readable search", kinds == ["session_start"], str(kinds))
+            finally:
+                ranged.close()
+
+            query = urllib.parse.urlencode({"until": (started - timedelta(seconds=1)).isoformat()})
+            early = urllib.request.urlopen(base + "/logs/stream?" + query, timeout=8)
+            try:
+                snap = read_sse_payload(early)
+                check("stream keeps until filter", snap.get("events") == [], str(snap.get("events")))
+            finally:
+                early.close()
 
             polled = read_json(base + "/logs")
             check(

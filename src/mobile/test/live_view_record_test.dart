@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:crowfeed/cache.dart';
+import 'package:crowfeed/live_view/cameras.dart';
 import 'package:crowfeed/live_view/live_view_screen.dart';
 import 'package:crowfeed/recordings/recordings_client.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +11,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 
 void main() {
   setUp(() {
+    AppCache.instance = AppCache();
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
   });
@@ -22,29 +25,37 @@ void main() {
 
     final client = _FakeClient();
     await tester.pumpWidget(
-      MaterialApp(home: LiveViewScreen(client: client)),
+      MaterialApp(
+        home: LiveViewScreen(
+          client: client,
+          loadCameras: (_) async => const CameraList(
+            cameras: [MachineCamera(id: 'csi', name: 'CSI')],
+            main: 'csi',
+          ),
+        ),
+      ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Record'), findsNothing);
+    expect(find.byTooltip('Record'), findsNothing);
 
     await tester.enterText(find.byType(TextField), '10.0.0.5');
-    await tester.tap(find.text('Watch'));
+    await tester.tap(find.text('Connect'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Record'), findsOneWidget);
-    expect(find.text('Stop'), findsOneWidget);
+    expect(find.byTooltip('Record'), findsOneWidget);
+    expect(find.byTooltip('Back'), findsOneWidget);
 
-    await tester.tap(find.text('Record'));
+    await tester.tap(find.byTooltip('Record'));
     await tester.pumpAndSettle();
     expect(client.started, isTrue);
     expect(client.recording, isTrue);
-    expect(find.text('Stop recording'), findsOneWidget);
+    expect(find.byTooltip('Stop Recording'), findsOneWidget);
 
-    await tester.tap(find.text('Stop recording'));
+    await tester.tap(find.byTooltip('Stop Recording'));
     await tester.pumpAndSettle();
     expect(client.recording, isFalse);
-    expect(find.text('Record'), findsOneWidget);
+    expect(find.byTooltip('Record'), findsOneWidget);
   });
 
   testWidgets('live view Record matches a recording already in progress', (
@@ -56,18 +67,26 @@ void main() {
 
     final client = _FakeClient()..recording = true;
     await tester.pumpWidget(
-      MaterialApp(home: LiveViewScreen(client: client)),
+      MaterialApp(
+        home: LiveViewScreen(
+          client: client,
+          loadCameras: (_) async => const CameraList(
+            cameras: [MachineCamera(id: 'csi', name: 'CSI')],
+            main: 'csi',
+          ),
+        ),
+      ),
     );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '10.0.0.5');
-    await tester.tap(find.text('Watch'));
+    await tester.tap(find.text('Connect'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Stop recording'), findsOneWidget);
-    await tester.tap(find.text('Stop recording'));
+    expect(find.byTooltip('Stop Recording'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop Recording'));
     await tester.pumpAndSettle();
     expect(client.recording, isFalse);
-    expect(find.text('Record'), findsOneWidget);
+    expect(find.byTooltip('Record'), findsOneWidget);
   });
 }
 
