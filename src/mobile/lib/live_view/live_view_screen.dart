@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../demo/dummy_data.dart';
 import 'live_session.dart';
 import 'machine_address.dart';
 import 'sound_player.dart';
@@ -32,6 +33,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   Uint8List? _frame;
   bool _lost = false;
   bool _muted = false;
+  bool _demo = false;
   String? _addressError;
 
   @override
@@ -77,6 +79,18 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     setState(() {
       _machine = null;
       _frame = null;
+      _demo = false;
+    });
+  }
+
+  void _showDemo() {
+    _disconnect();
+    setState(() {
+      _demo = true;
+      _machine = null;
+      _frame = null;
+      _lost = false;
+      _addressError = null;
     });
   }
 
@@ -120,7 +134,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final watching = _machine != null;
+    final watching = _machine != null || _demo;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Live view'),
@@ -159,12 +173,24 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
             icon: Icon(watching ? Icons.stop : Icons.play_arrow),
             label: Text(watching ? 'Stop' : 'Watch'),
           ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: watching ? null : _showDemo,
+            child: const Text('Show dummy live view'),
+          ),
         ],
       ),
     );
   }
 
   Widget _picture() {
+    if (_demo) {
+      return Image.asset(
+        dummyStillAsset,
+        fit: BoxFit.contain,
+        semanticLabel: 'Dummy live picture',
+      );
+    }
     final frame = _frame;
     if (frame != null) {
       return Image.memory(
