@@ -1,7 +1,8 @@
-"""Recording folders: start, stop, list, rename, fetch, and preview."""
+"""Recording folders: start, stop, list, rename, fetch, preview, playback, and export."""
 
 from __future__ import annotations
 
+import io
 import json
 import socket
 import sys
@@ -10,6 +11,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -266,6 +268,104 @@ def main() -> int:
                 }
                 if "room.wav" not in files:
                     failures.append(f"renamed file missing from list {files!r}")
+
+            with http_get(base + "/recordings/morning_session/playback") as response:
+                playback = read_json(response)
+                if not playback.get("ok") or not playback.get("has_video"):
+                    failures.append(f"playback info {playback!r}")
+                if playback.get("mic") != "room.wav":
+                    failures.append(f"playback missed renamed mic {playback!r}")
+                if int(playback.get("frame_count") or 0) < 1:
+                    failures.append(f"playback had no frames {playback!r}")
+                if not playback.get("has_audio"):
+                    failures.append("playback missing mic audio")
+
+            with http_get(base + "/recordings/morning_session/playback/frame/0") as response:
+                frame = response.read()
+                if response.status != 200 or frame[:2] != b"\xff\xd8":
+                    failures.append("playback frame 0 was not a JPEG")
+
+            expect_http_error(
+                base + "/recordings/morning_session/playback/frame/9999",
+                "GET",
+                None,
+                404,
+                failures,
+                "playback missing frame",
+            )
+
+            with http_get(base + "/recordings/morning_session/playback/audio") as response:
+                wav = response.read()
+                if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+                    failures.append("playback audio was not a WAV")
+
+            with http_get(base + "/recordings/morning_session/playback/video", timeout=8.0) as response:
+                chunk = response.read(256)
+                if b"crowfeedframe" not in chunk and b"image/jpeg" not in chunk:
+                    failures.append(f"playback video header {chunk[:80]!r}")
+
+            expect_http_error(
+                base + "/recordings/export",
+                "POST",
+                {"folder": "morning_session", "sources": []},
+                400,
+                failures,
+                "export with no sources",
+            )
+            expect_http_error(
+                base + "/recordings/export",
+                "POST",
+                {"folder": "morning_session", "sources": ["speaker"]},
+                400,
+                failures,
+                "export unknown source",
+            )
+
+            with http_post(
+                base + "/recordings/export",
+                {"folder": "morning_session", "sources": ["camera", "mic"]},
+            ) as response:
+                exported = read_json(response)
+                if exported.get("file") != "combined.zip":
+                    failures.append(f"export payload {exported!r}")
+                if exported.get("sources") != ["camera", "mic"]:
+                    failures.append(f"export sources {exported!r}")
+
+            with http_get(base + "/recordings/morning_session/export") as response:
+                blob = response.read()
+                if blob[:2] != b"PK":
+                    failures.append("combined export was not a zip")
+                else:
+                    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+                        names = set(archive.namelist())
+                        if "camera.avi" not in names or "room.wav" not in names:
+                            failures.append(f"combined zip names {names!r}")
+                        if "logs.jsonl" in names:
+                            failures.append("combined zip included logs that were not chosen")
+
+            with http_post(
+                base + "/recordings/export",
+                {"folder": "morning_session", "sources": ["camera", "mic", "logs"]},
+            ) as response:
+                exported = read_json(response)
+                if set(exported.get("sources") or []) != {"camera", "mic", "logs"}:
+                    failures.append(f"full export sources {exported!r}")
+
+            with http_get(base + "/recordings/morning_session/files/combined.zip") as response:
+                blob = response.read()
+                if blob[:2] != b"PK":
+                    failures.append("fetch combined.zip did not return zip bytes")
+
+            with http_get(base + "/recordings") as response:
+                listing = read_json(response)
+                files = {
+                    item.get("name")
+                    for item in (listing.get("folders") or [{}])[0].get("files") or []
+                }
+                if "combined.zip" not in files:
+                    failures.append(f"export missing from list {files!r}")
+                if "camera.avi" not in files or "room.wav" not in files:
+                    failures.append(f"original files missing after export {files!r}")
 
     except Exception as exc:
         failures.append(f"exception: {exc}")

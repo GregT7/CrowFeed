@@ -1,15 +1,16 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../live_view/live_session.dart';
 import '../live_view/machine_address.dart';
+import 'playback_screen.dart';
 import 'recordings_client.dart';
 
-/// Saved recordings: start and stop, rename, sort, and previews.
+/// Saved recordings: start and stop, rename, sort, previews, playback, and export.
 ///
-/// Stories US-L03 to US-L07 in `spec/stories.md`. Combined export (US-L09) is
-/// not built yet.
+/// Stories US-L03 to US-L07 and US-L09 in `spec/stories.md`.
 class RecordingsScreen extends StatefulWidget {
   const RecordingsScreen({super.key, this.client});
 
@@ -30,6 +31,8 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   RecordingSortField _sortField = RecordingSortField.created;
   RecordingSortOrder _sortOrder = RecordingSortOrder.descending;
   final _previews = <String, Uint8List>{};
+  final _exportSources = <String>{'camera', 'mic', 'logs'};
+  String? _exportNote;
 
   @override
   void initState() {
@@ -157,6 +160,50 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     } on Exception catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString());
+    }
+  }
+
+  Future<void> _play(RecordingFolder folder) async {
+    final client = _client;
+    if (client == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => PlaybackScreen(client: client, folder: folder.name),
+      ),
+    );
+  }
+
+  Future<void> _export(RecordingFolder folder) async {
+    final client = _client;
+    if (client == null) return;
+    if (_exportSources.isEmpty) {
+      setState(() => _error = 'Choose at least one source to export.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _exportNote = null;
+    });
+    try {
+      final sources = [
+        for (final source in const ['camera', 'mic', 'logs'])
+          if (_exportSources.contains(source)) source,
+      ];
+      final result = await client.exportCombined(folder.name, sources);
+      final bytes = await client.fetchExport(folder.name);
+      final path =
+          '${Directory.systemTemp.path}${Platform.pathSeparator}${folder.name}_${result.file}';
+      await File(path).writeAsBytes(bytes, flush: true);
+      if (!mounted) return;
+      setState(() => _exportNote = 'Saved ${result.file} to $path');
+      await _reload();
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = error.toString();
+      });
     }
   }
 
@@ -326,7 +373,46 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
             label: const Text('Rename folder'),
           ),
         ),
+        FilledButton.icon(
+          onPressed: _busy ? null : () => _play(folder),
+          icon: const Icon(Icons.play_arrow),
+          label: const Text('Play recording'),
+        ),
+        const SizedBox(height: 16),
         for (final file in folder.files) _fileTile(folder, file),
+        const SizedBox(height: 16),
+        const Text('Combined export'),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Camera'),
+          value: _exportSources.contains('camera'),
+          onChanged: (value) => _toggleSource('camera', value),
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Mic'),
+          value: _exportSources.contains('mic'),
+          onChanged: (value) => _toggleSource('mic', value),
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Logs'),
+          value: _exportSources.contains('logs'),
+          onChanged: (value) => _toggleSource('logs', value),
+        ),
+        FilledButton.tonalIcon(
+          onPressed: _busy ? null : () => _export(folder),
+          icon: const Icon(Icons.download),
+          label: const Text('Export combined file'),
+        ),
+        if (_exportNote != null) ...[
+          const SizedBox(height: 8),
+          Text(_exportNote!),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Text(_error!),
+        ],
       ],
     );
   }
@@ -379,8 +465,19 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
       'audio' => Icons.audiotrack,
       'logs' => Icons.list_alt,
       'meta' => Icons.description,
+      'export' => Icons.archive,
       _ => Icons.insert_drive_file,
     };
     return Icon(icon, size: 40);
+  }
+
+  void _toggleSource(String source, bool? value) {
+    setState(() {
+      if (value == true) {
+        _exportSources.add(source);
+      } else {
+        _exportSources.remove(source);
+      }
+    });
   }
 }

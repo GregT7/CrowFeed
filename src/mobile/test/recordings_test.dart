@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:crowfeed/recordings/recording_media.dart';
 import 'package:crowfeed/recordings/recordings_client.dart';
 import 'package:crowfeed/recordings/recordings_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -106,6 +107,23 @@ void main() {
     expect(find.text('logs.jsonl'), findsOneWidget);
     expect(find.byIcon(Icons.audiotrack), findsOneWidget);
     expect(find.byIcon(Icons.list_alt), findsOneWidget);
+    expect(find.text('Play recording'), findsOneWidget);
+    expect(find.byTooltip('Rename file'), findsNWidgets(3));
+    await tester.scrollUntilVisible(find.text('Export combined file'), 200);
+    expect(find.text('Export combined file'), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.text('Play recording'), -200);
+    await tester.tap(find.text('Play recording'));
+    await tester.pumpAndSettle();
+    expect(find.text('Play morning'), findsOneWidget);
+    expect(find.text('Play'), findsOneWidget);
+  });
+
+  test('reads PCM from a WAV header', () {
+    final wav = parseWav(_wavBytes());
+    expect(wav, isNotNull);
+    expect(wav!.sampleRate, 16000);
+    expect(wav.pcm.length, 4);
   });
 
   testWidgets('asks for the live-view address when none is saved', (
@@ -128,6 +146,7 @@ class _FakeClient extends RecordingsClient {
   final List<RecordingFolder> _folders;
   bool recording = false;
   bool started = false;
+  List<String>? exported;
 
   @override
   Future<RecordingList> list() async {
@@ -150,8 +169,79 @@ class _FakeClient extends RecordingsClient {
   }
 
   @override
+  Future<void> renameFile(String folder, String file, String name) async {}
+
+  @override
+  Future<PlaybackInfo> playback(String folder) async {
+    return PlaybackInfo(
+      folder: folder,
+      fps: 8,
+      frameCount: 1,
+      duration: 0.1,
+      sampleRate: 16000,
+      channels: 1,
+      sampleWidth: 2,
+      videoStart: 0,
+      audioStart: 0,
+      hasVideo: true,
+      hasAudio: true,
+      camera: 'camera.avi',
+      mic: 'mic.wav',
+      logs: 'logs.jsonl',
+    );
+  }
+
+  @override
+  Future<Uint8List> playbackFrame(String folder, int index) async => _jpeg;
+
+  @override
+  Future<Uint8List> playbackAudio(String folder) async => _wavBytes();
+
+  @override
+  Future<ExportResult> exportCombined(String folder, List<String> sources) async {
+    exported = sources;
+    return ExportResult(
+      folder: folder,
+      file: 'combined.zip',
+      sources: sources,
+      size: 4,
+    );
+  }
+
+  @override
+  Future<Uint8List> fetchExport(String folder) async =>
+      Uint8List.fromList([0x50, 0x4b, 0x03, 0x04]);
+
+  @override
   Future<Uint8List> preview(String folder, [String? file]) async => _jpeg;
 
   @override
   void close() {}
+}
+
+Uint8List _wavBytes() {
+  final bytes = BytesBuilder();
+  void ascii(String text) => bytes.add(text.codeUnits);
+  void u16(int value) => bytes.add([value & 0xff, (value >> 8) & 0xff]);
+  void u32(int value) => bytes.add([
+    value & 0xff,
+    (value >> 8) & 0xff,
+    (value >> 16) & 0xff,
+    (value >> 24) & 0xff,
+  ]);
+  ascii('RIFF');
+  u32(40);
+  ascii('WAVE');
+  ascii('fmt ');
+  u32(16);
+  u16(1);
+  u16(1);
+  u32(16000);
+  u32(32000);
+  u16(2);
+  u16(16);
+  ascii('data');
+  u32(4);
+  bytes.add([0, 0, 0, 0]);
+  return bytes.takeBytes();
 }
