@@ -43,8 +43,10 @@ void main() {
 
     await openTab(tester, 'Health');
     expect(find.widgetWithText(AppBar, 'Health'), findsOneWidget);
-    expect(find.text('camera'), findsOneWidget);
-    expect(find.text('servo'), findsOneWidget);
+    expect(
+      find.text('Set the machine address on Live view first.'),
+      findsOneWidget,
+    );
 
     await openTab(tester, 'Settings');
     expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);

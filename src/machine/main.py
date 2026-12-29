@@ -208,6 +208,7 @@ class CrowFeedApp:
             recordings_dir=REPO_ROOT / "recordings",
             log_path=_log_path(self.config),
             store=self.store,
+            hardware=self.hardware,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))

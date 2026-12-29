@@ -12,6 +12,8 @@ from flask import Flask, Response, jsonify, render_template, request, send_file
 from config import REPO_ROOT
 from live_view.recorder import Recorder, RecordingError
 
+from live_view.parts import check_parts
+
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_RECORDINGS_DIR = REPO_ROOT / "recordings"
 
@@ -177,7 +179,7 @@ def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
     return header + payload
 
 
-def create_app(camera, mic, recordings_dir=None, log_path=None, store=None) -> Flask:
+def create_app(camera, mic, recordings_dir=None, log_path=None, store=None, hardware=None) -> Flask:
     """Serve this camera and mic. shutdown_app() closes both."""
     hub = LiveHub(camera, mic)
     hub.start()
@@ -202,6 +204,7 @@ def create_app(camera, mic, recordings_dir=None, log_path=None, store=None) -> F
     app.config["CROWFEED_HUB"] = hub
     app.config["CROWFEED_RECORDER"] = recorder
     app.config["CROWFEED_STORE"] = store
+    app.config["CROWFEED_HARDWARE"] = hardware
 
     @app.route("/")
     def index():
@@ -210,6 +213,10 @@ def create_app(camera, mic, recordings_dir=None, log_path=None, store=None) -> F
     @app.route("/health")
     def health():
         return jsonify({"ok": True, "status": "ok"})
+
+    @app.route("/health/parts")
+    def health_parts():
+        return jsonify(check_parts(hub, app.config.get("CROWFEED_HARDWARE")))
 
     @app.route("/sync")
     def sync():
