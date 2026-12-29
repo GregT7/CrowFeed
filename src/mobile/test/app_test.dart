@@ -31,7 +31,11 @@ void main() {
     expect(find.widgetWithText(AppBar, 'Live view'), findsOneWidget);
     expect(find.text('Watch'), findsOneWidget);
 
-    const placeholders = ['Recordings', 'Logs', 'Health', 'Settings'];
+    await openTab(tester, 'Recordings');
+    expect(find.widgetWithText(AppBar, 'Recordings'), findsOneWidget);
+    expect(find.text('Start recording'), findsOneWidget);
+
+    const placeholders = ['Logs', 'Health', 'Settings'];
     for (final title in placeholders) {
       await openTab(tester, title);
       expect(find.widgetWithText(AppBar, title), findsOneWidget);
@@ -42,7 +46,7 @@ void main() {
     expect(find.widgetWithText(AppBar, 'Live view'), findsOneWidget);
     expect(
       find.byType(NavigationDestination),
-      findsNWidgets(placeholders.length + 1),
+      findsNWidgets(placeholders.length + 2),
     );
   });
 

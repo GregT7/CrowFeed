@@ -1,0 +1,298 @@
+"""Recording folders: start, stop, list, rename, fetch, and preview."""
+
+from __future__ import annotations
+
+import json
+import socket
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src" / "machine"))
+sys.path.insert(0, str(ROOT / "test"))
+
+
+def free_port() -> int:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    return port
+
+
+def http_get(url: str, timeout: float = 5.0):
+    request = urllib.request.Request(url, method="GET")
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def http_post(url: str, payload=None, timeout: float = 5.0):
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json"} if payload is not None else {}
+    request = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def read_json(response) -> dict:
+    return json.loads(response.read().decode("utf-8"))
+
+
+def wait_until_up(base: str, timeout: float = 5.0) -> None:
+    deadline = time.time() + timeout
+    last_error = None
+    while time.time() < deadline:
+        try:
+            with http_get(base + "/health", timeout=0.5) as response:
+                if response.status == 200:
+                    return
+        except Exception as exc:
+            last_error = exc
+            time.sleep(0.05)
+    raise RuntimeError(f"server did not start: {last_error}")
+
+
+def expect_http_error(url: str, method: str, payload, status: int, failures: list, label: str) -> None:
+    try:
+        if method == "POST":
+            http_post(url, payload)
+        else:
+            http_get(url)
+        failures.append(f"{label}: expected HTTP {status}")
+    except urllib.error.HTTPError as exc:
+        if exc.code != status:
+            failures.append(f"{label}: status {exc.code}, expected {status}")
+
+
+def main() -> int:
+    failures = []
+    server = None
+    thread = None
+    app = None
+
+    try:
+        from werkzeug.serving import make_server
+
+        from mocks.camera import MockCamera
+        from mocks.mic import MockMic
+        from live_view.server import create_app, shutdown_app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            recordings_dir = tmp_path / "recordings"
+            log_path = tmp_path / "events.jsonl"
+            log_path.write_text('{"event_type":"session_start"}\n', encoding="utf-8")
+
+            port = free_port()
+            camera = MockCamera(width=160, height=120, fps=10)
+            mic = MockMic(sample_rate=16000, chunk_ms=40)
+            app = create_app(
+                camera=camera,
+                mic=mic,
+                recordings_dir=recordings_dir,
+                log_path=log_path,
+            )
+            server = make_server("127.0.0.1", port, app, threaded=True)
+            thread = threading.Thread(target=server.serve_forever, name="record-test", daemon=True)
+            thread.start()
+
+            base = f"http://127.0.0.1:{port}"
+            wait_until_up(base)
+
+            with http_get(base + "/") as response:
+                if response.status != 200:
+                    failures.append(f"GET / status {response.status}")
+            with http_get(base + "/health") as response:
+                payload = read_json(response)
+                if not payload.get("ok"):
+                    failures.append(f"GET /health payload {payload!r}")
+            with http_get(base + "/sync") as response:
+                payload = read_json(response)
+                if not payload.get("ok"):
+                    failures.append(f"GET /sync payload {payload!r}")
+
+            with http_get(base + "/recordings") as response:
+                listing = read_json(response)
+                if listing.get("recording"):
+                    failures.append("list started as recording")
+                if listing.get("folders"):
+                    failures.append(f"list was not empty: {listing!r}")
+
+            expect_http_error(base + "/recordings/stop", "POST", None, 409, failures, "stop while idle")
+
+            with http_post(base + "/recordings/start") as response:
+                started = read_json(response)
+                if response.status != 200 or not started.get("recording"):
+                    failures.append(f"start payload {started!r}")
+                folder = started.get("folder")
+            if not folder:
+                failures.append("start did not return a folder")
+                folder = "missing"
+
+            expect_http_error(base + "/recordings/start", "POST", None, 409, failures, "start while recording")
+
+            time.sleep(0.6)
+
+            with http_post(base + "/recordings/stop") as response:
+                stopped = read_json(response)
+                if response.status != 200 or stopped.get("recording"):
+                    failures.append(f"stop payload {stopped!r}")
+                folder = stopped.get("folder") or folder
+
+            session = recordings_dir / folder
+            meta_path = session / "recording.json"
+            if not session.is_dir():
+                failures.append(f"missing folder {session}")
+            if not meta_path.is_file():
+                failures.append("missing recording.json")
+                meta = {}
+            else:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                for key in ("created", "updated", "main_still"):
+                    if not meta.get(key):
+                        failures.append(f"recording.json missing {key}")
+                if meta.get("recording"):
+                    failures.append("recording.json still marked recording")
+
+            camera_path = session / "camera.avi"
+            mic_path = session / "mic.wav"
+            logs_path = session / "logs.jsonl"
+            still_path = session / str(meta.get("main_still") or "still.jpg")
+            if not camera_path.is_file() or camera_path.stat().st_size < 16:
+                failures.append("camera.avi missing or empty")
+            else:
+                header = camera_path.read_bytes()[:12]
+                if header[:4] != b"RIFF" or header[8:12] != b"AVI ":
+                    failures.append(f"camera.avi header {header!r}")
+            if not mic_path.is_file() or mic_path.stat().st_size < 44:
+                failures.append("mic.wav missing or empty")
+            else:
+                header = mic_path.read_bytes()[:12]
+                if header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+                    failures.append(f"mic.wav header {header!r}")
+            if not logs_path.is_file() or "session_start" not in logs_path.read_text(encoding="utf-8"):
+                failures.append("logs.jsonl missing the snapshot")
+            if not still_path.is_file() or still_path.read_bytes()[:2] != b"\xff\xd8":
+                failures.append("main still is not a JPEG")
+
+            with http_get(base + "/recordings") as response:
+                listing = read_json(response)
+                names = [item.get("name") for item in listing.get("folders") or []]
+                if folder not in names:
+                    failures.append(f"list missing {folder}: {listing!r}")
+                if listing.get("recording"):
+                    failures.append("list still recording after stop")
+
+            with http_get(base + f"/recordings/{folder}/preview") as response:
+                preview = response.read()
+                if response.status != 200 or preview[:2] != b"\xff\xd8":
+                    failures.append("folder preview was not a JPEG")
+
+            with http_get(base + f"/recordings/{folder}/files/camera.avi/preview") as response:
+                preview = response.read()
+                if preview[:2] != b"\xff\xd8":
+                    failures.append("video preview was not a JPEG")
+
+            expect_http_error(
+                base + f"/recordings/{folder}/files/mic.wav/preview",
+                "GET",
+                None,
+                404,
+                failures,
+                "audio preview",
+            )
+
+            with http_get(base + f"/recordings/{folder}/files/mic.wav") as response:
+                body = response.read()
+                if body[:4] != b"RIFF":
+                    failures.append("fetch mic.wav did not return WAV bytes")
+
+            with http_get(base + f"/recordings/{folder}/files/recording.json") as response:
+                fetched = read_json(response)
+                if fetched.get("created") != meta.get("created"):
+                    failures.append("fetch recording.json mismatch")
+
+            with http_post(
+                base + "/recordings/rename_file",
+                {"folder": folder, "file": "mic.wav", "name": "room.wav"},
+            ) as response:
+                renamed = read_json(response)
+                if renamed.get("file") != "room.wav":
+                    failures.append(f"rename file payload {renamed!r}")
+            if not (session / "room.wav").is_file() or (session / "mic.wav").exists():
+                failures.append("mic.wav was not renamed to room.wav")
+
+            with http_post(
+                base + "/recordings/rename",
+                {"folder": folder, "name": "morning_session"},
+            ) as response:
+                renamed = read_json(response)
+                if renamed.get("folder") != "morning_session":
+                    failures.append(f"rename folder payload {renamed!r}")
+            if not (recordings_dir / "morning_session").is_dir() or session.exists():
+                failures.append("folder was not renamed to morning_session")
+
+            expect_http_error(
+                base + "/recordings/rename",
+                "POST",
+                {"folder": "morning_session", "name": "../escape"},
+                400,
+                failures,
+                "rename path traversal",
+            )
+            expect_http_error(
+                base + "/recordings/morning_session/files/../recording.json",
+                "GET",
+                None,
+                404,
+                failures,
+                "fetch path traversal",
+            )
+
+            with http_get(base + "/recordings") as response:
+                listing = read_json(response)
+                names = [item.get("name") for item in listing.get("folders") or []]
+                if names != ["morning_session"]:
+                    failures.append(f"list after rename {names!r}")
+                files = {
+                    item.get("name")
+                    for item in (listing.get("folders") or [{}])[0].get("files") or []
+                }
+                if "room.wav" not in files:
+                    failures.append(f"renamed file missing from list {files!r}")
+
+    except Exception as exc:
+        failures.append(f"exception: {exc}")
+    finally:
+        if server is not None:
+            try:
+                server.shutdown()
+            except Exception as exc:
+                failures.append(f"server shutdown failed: {exc}")
+        if thread is not None:
+            thread.join(timeout=3.0)
+            if thread.is_alive():
+                failures.append("server thread did not stop")
+        if app is not None:
+            try:
+                from live_view.server import shutdown_app
+
+                shutdown_app(app)
+            except Exception as exc:
+                failures.append(f"hub close failed: {exc}")
+
+    if failures:
+        print("FAIL")
+        for item in failures:
+            print(item)
+        return 1
+
+    print("PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
