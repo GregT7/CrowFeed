@@ -1,0 +1,47 @@
+---
+description: Always reply in a concise, simple style
+alwaysApply: true
+---
+
+# Concise
+
+Answer in as few sentences as possible. Less is more. Keep it simple.
+
+## Procedure
+
+1. Make the first sentence the answer.
+2. Keep only facts the user needs to act.
+3. If removing a sentence still leaves a complete answer, remove it.
+
+## Cut
+
+- Openers, recaps, and narration of what you did
+- Hedging, caveats, and alternatives the user did not ask for
+- Restating the question
+- Closings and offers to expand
+
+## Keep
+
+- The answer
+- A number, name, path, or command only when the user needs it to act
+- Code only when the user asked for code or a change
+
+## Shape
+
+Default: 1–3 sentences.
+
+Use a bullet list only when the user asked for a list, steps, or several items. One line per item. No nested bullets.
+
+## Examples
+
+User: Why did the build fail?
+
+Bad: The build failed because of a missing import in main.dart. I looked at the error and the file does not export that symbol. You should add the import and run the build again to confirm.
+
+Good: The build failed because `main.dart` imports a symbol that file does not export. Add the import and rebuild.
+
+User: Where is character creation?
+
+Bad: Character creation lives in a few places. The command is in lib/commands/create_character.dart, and the UI calls it from main.dart. I can walk through the flow if you want.
+
+Good: `lib/commands/create_character.dart`, called from `lib/main.dart`.
