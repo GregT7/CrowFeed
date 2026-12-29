@@ -130,5 +130,38 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(lost.isCompleted, isFalse);
     });
+
+    test('asks for the chosen camera', () async {
+      String? seen;
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        if (request.uri.path == '/video') {
+          seen = request.uri.queryParameters['camera'];
+        }
+        final isVideo = request.uri.path == '/video';
+        final body = isVideo ? videoPart([1, 2, 3]) : audioPart([1, 2]);
+        final response = request.response
+          ..statusCode = 200
+          ..bufferOutput = false
+          ..headers.set('X-Sample-Rate', '8000');
+        response.add(body);
+        await response.flush();
+      });
+      frames = [];
+      sounds = [];
+      lost = Completer();
+      session = LiveSession(
+        Uri.parse('http://127.0.0.1:${server.port}'),
+        cameraId: 'usb',
+        onFrame: frames.add,
+        onSound: (pcm, sampleRate) {
+          sounds.add(pcm);
+          rate = sampleRate;
+        },
+        onLost: lost.complete,
+      )..start();
+      await until(() => seen != null && frames.isNotEmpty);
+      expect(seen, 'usb');
+    });
   });
 }

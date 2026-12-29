@@ -118,6 +118,38 @@ def main() -> int:
             if not payload.get("ok"):
                 failures.append(f"GET /health payload {payload!r}")
 
+        with http_get(base + "/sync") as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            if response.status != 200:
+                failures.append(f"GET /sync status {response.status}")
+            if not payload.get("ok"):
+                failures.append(f"GET /sync payload {payload!r}")
+
+        with http_get(base + "/cameras") as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            cameras = payload.get("cameras") or []
+            if response.status != 200:
+                failures.append(f"GET /cameras status {response.status}")
+            if not payload.get("ok"):
+                failures.append(f"GET /cameras payload {payload!r}")
+            if not cameras:
+                failures.append("GET /cameras listed no cameras")
+            camera_id = cameras[0].get("id") if cameras else ""
+            if camera_id:
+                with http_get(base + f"/video?camera={camera_id}", timeout=5.0) as video_response:
+                    body = read_some(video_response, 4096, timeout=5.0)
+                    if video_response.status != 200:
+                        failures.append(f"GET /video?camera={camera_id} status {video_response.status}")
+                    if b"\xff\xd8" not in body:
+                        failures.append(f"GET /video?camera={camera_id} did not yield JPEG bytes")
+
+        try:
+            http_get(base + "/video?camera=missing", timeout=5.0)
+            failures.append("GET /video?camera=missing should return 404")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                failures.append(f"GET /video?camera=missing status {exc.code}")
+
     except Exception as exc:
         failures.append(f"exception: {exc}")
     finally:
@@ -140,6 +172,80 @@ def main() -> int:
                 failures.append(f"hub close failed: {exc}")
         if app is not None and not hub_closed:
             failures.append("live hub was not closed")
+
+    extra_server = None
+    extra_thread = None
+    extra_app = None
+    extra_closed = False
+    try:
+        from werkzeug.serving import make_server
+
+        from mocks.camera import MockCamera
+        from mocks.mic import MockMic
+        from live_view.server import create_app, shutdown_app
+
+        extra_port = free_port()
+        extra_cameras = [
+            MockCamera(width=160, height=120, fps=10, camera_id="csi", name="CSI camera"),
+            MockCamera(
+                width=160,
+                height=120,
+                fps=10,
+                camera_id="usb",
+                name="USB camera",
+                fill=(70, 140, 210),
+                background=(22, 18, 32),
+                shape="rectangle",
+            ),
+        ]
+        extra_mic = MockMic(sample_rate=16000, chunk_ms=40)
+        extra_app = create_app(cameras=extra_cameras, mic=extra_mic)
+        extra_server = make_server("127.0.0.1", extra_port, extra_app, threaded=True)
+        extra_thread = threading.Thread(
+            target=extra_server.serve_forever, name="flask-cameras-test", daemon=True
+        )
+        extra_thread.start()
+        extra_base = f"http://127.0.0.1:{extra_port}"
+        wait_until_up(extra_base)
+
+        with http_get(extra_base + "/cameras") as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            ids = [item.get("id") for item in (payload.get("cameras") or [])]
+            if ids != ["csi", "usb"]:
+                failures.append(f"GET /cameras ids {ids!r}")
+
+        for camera_id in ("csi", "usb"):
+            with http_get(extra_base + f"/video?camera={camera_id}", timeout=5.0) as response:
+                body = read_some(response, 4096, timeout=5.0)
+                if response.status != 200:
+                    failures.append(f"GET /video?camera={camera_id} status {response.status}")
+                if b"\xff\xd8" not in body:
+                    failures.append(f"GET /video?camera={camera_id} did not yield JPEG bytes")
+
+        with http_get(extra_base + "/video", timeout=5.0) as response:
+            body = read_some(response, 4096, timeout=5.0)
+            if response.status != 200 or b"\xff\xd8" not in body:
+                failures.append("GET /video default camera failed")
+    except Exception as exc:
+        failures.append(f"multi-camera exception: {exc}")
+    finally:
+        if extra_server is not None:
+            try:
+                extra_server.shutdown()
+            except Exception as exc:
+                failures.append(f"multi-camera server shutdown failed: {exc}")
+        if extra_thread is not None:
+            extra_thread.join(timeout=3.0)
+        if extra_app is not None:
+            try:
+                from live_view.server import shutdown_app
+
+                shutdown_app(extra_app)
+                extra_closed = True
+            except Exception as exc:
+                failures.append(f"multi-camera hub close failed: {exc}")
+        if extra_app is not None and not extra_closed:
+            failures.append("multi-camera live hub was not closed")
 
     if failures:
         print("FAIL")

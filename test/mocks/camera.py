@@ -19,11 +19,21 @@ class MockCamera:
         height: int = 240,
         fps: float = 8.0,
         config: Optional[dict] = None,
+        camera_id: str = "csi",
+        name: str = "CSI camera",
+        fill: tuple[int, int, int] = (220, 180, 40),
+        background: tuple[int, int, int] = (18, 28, 22),
+        shape: str = "ellipse",
     ):
         cfg = config or {}
+        self.id = str(camera_id)
+        self.name = str(name)
         self.width = int(cfg.get("camera_width", width))
         self.height = int(cfg.get("camera_height", height))
         self.fps = float(cfg.get("camera_fps", fps))
+        self.fill = fill
+        self.background = background
+        self.shape = shape
         self.last_timestamp = 0.0
         self._closed = False
         self._frame_index = 0
@@ -49,25 +59,25 @@ class MockCamera:
 
     def _encode_frame(self, timestamp: float) -> bytes:
         self._frame_index += 1
-        image = Image.new("RGB", (self.width, self.height), (18, 28, 22))
+        image = Image.new("RGB", (self.width, self.height), self.background)
         draw = ImageDraw.Draw(image)
 
         t = timestamp
         cx = int((self.width * 0.5) + math.sin(t * 1.7) * (self.width * 0.28))
         cy = int((self.height * 0.5) + math.cos(t * 1.3) * (self.height * 0.22))
         radius = 18 + int(6 * (1 + math.sin(t * 3.0)))
-        draw.ellipse(
-            (cx - radius, cy - radius, cx + radius, cy + radius),
-            fill=(220, 180, 40),
-            outline=(255, 230, 120),
-        )
+        box = (cx - radius, cy - radius, cx + radius, cy + radius)
+        if self.shape == "rectangle":
+            draw.rectangle(box, fill=self.fill, outline=(255, 230, 120))
+        else:
+            draw.ellipse(box, fill=self.fill, outline=(255, 230, 120))
 
         bar_x = int((t * 40) % max(self.width - 20, 1))
         draw.rectangle((bar_x, 8, bar_x + 20, 18), fill=(80, 180, 120))
 
         stamp = time.strftime("%H:%M:%S", time.localtime(timestamp))
         millis = int((timestamp % 1) * 1000)
-        label = f"MOCK {stamp}.{millis:03d} #{self._frame_index}"
+        label = f"{self.name} {stamp}.{millis:03d} #{self._frame_index}"
         draw.text((8, self.height - 18), label, fill=(230, 230, 230), font=self._font)
 
         buffer = io.BytesIO()

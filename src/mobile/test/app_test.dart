@@ -1,4 +1,6 @@
 import 'package:crowfeed/app.dart';
+import 'package:crowfeed/live_view/cameras.dart';
+import 'package:crowfeed/live_view/live_view_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -76,5 +78,44 @@ void main() {
     await openTab(tester, 'Logs');
     await openTab(tester, 'Live');
     expect(find.widgetWithText(TextField, '10.0.0.5'), findsOneWidget);
+  });
+
+  testWidgets('live view lets the operator pick the main camera', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LiveViewScreen(
+          loadCameras: (_) async => const CameraList(
+            cameras: [
+              MachineCamera(id: 'csi', name: 'CSI camera'),
+              MachineCamera(id: 'usb', name: 'USB camera'),
+            ],
+            main: 'csi',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '10.0.0.5');
+    await tester.tap(find.text('Watch'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Main view'), findsOneWidget);
+    expect(find.text('CSI camera'), findsOneWidget);
+
+    await tester.tap(find.text('CSI camera'));
+    await tester.pumpAndSettle();
+    expect(find.text('USB camera'), findsOneWidget);
+    await tester.tap(find.text('USB camera').last);
+    await tester.pumpAndSettle();
+    expect(find.text('USB camera'), findsWidgets);
+
+    await tester.tap(find.text('Stop'));
+    await tester.pumpAndSettle();
+    expect(find.text('Watch'), findsOneWidget);
   });
 }

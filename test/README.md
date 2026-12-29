@@ -15,7 +15,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 6. `python test/06_display.py` — idle/spin/win/lose/out-of-food frames and win rectangles
 7. `python test/07_audio.py` — distinct cue files and mock playback
 8. `python test/08_button_servo.py` — mock button debounce and mock dispense
-9. `python test/09_flask.py` — live-view page, video stream, audio stream
+9. `python test/09_flask.py` — live-view page, video stream, audio stream, camera list
 10. `python test/10_full_mock_session.py` — end-to-end mock session: win, lose, busy lock, stop
 11. `python test/11_pi_smoke.py` — Pi hardware smoke; prints skip and exits 0 off-Pi. Opens every device together. Does not move the servo or wait for a button press.
 12. `python test/12_pi_parts.py` — interactive Pi part checker; one device at a time, including servo motion and a wait for a button press. Prints skip and exits 0 off-Pi. Use `--part display|speaker|button|camera|mic|servo` to retest one part. On this PC: `python test/12_pi_parts.py --mock --yes`.

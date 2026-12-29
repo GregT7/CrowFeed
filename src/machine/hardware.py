@@ -40,7 +40,10 @@ def _pi_devices(config: dict) -> SimpleNamespace:
     from pi.camera import PiCamera
     from pi.display import PiDisplay
     from pi.mic import PiMic
+    from pi.usb_camera import UsbCamera
 
+    csi = PiCamera(config=config)
+    usb = UsbCamera(config=config)
     return SimpleNamespace(
         button=PiButton(
             gpio=int(config.get("button_gpio", 17)),
@@ -49,7 +52,8 @@ def _pi_devices(config: dict) -> SimpleNamespace:
         servo=PiServo(gpio=int(config.get("servo_gpio", 12))),
         display=PiDisplay(config),
         audio=PiAudio(config),
-        camera=PiCamera(config=config),
+        camera=csi,
+        cameras=[csi, usb],
         mic=PiMic(config=config),
         keys=None,
     )
@@ -70,12 +74,22 @@ def _mock_devices(config: dict) -> SimpleNamespace:
     button = MockButton(debounce_ms=int(config.get("debounce_ms", 50)))
     display = MockDisplay(config)
     audio = MockAudio(config)
+    csi = MockCamera(config=config, camera_id="csi", name="CSI camera")
+    usb = MockCamera(
+        config=config,
+        camera_id="usb",
+        name="USB camera",
+        fill=(70, 140, 210),
+        background=(22, 18, 32),
+        shape="rectangle",
+    )
     return SimpleNamespace(
         button=button,
         servo=MockServo(),
         display=display,
         audio=audio,
-        camera=MockCamera(config=config),
+        camera=csi,
+        cameras=[csi, usb],
         mic=MockMic(config=config),
         keys=MockKeys(button, display, audio),
     )

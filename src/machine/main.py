@@ -176,8 +176,10 @@ class CrowFeedApp:
     def _start_flask(self) -> None:
         from werkzeug.serving import make_server
 
+        cameras = getattr(self.hardware, "cameras", None)
         self.flask_app = create_app(
             camera=self.hardware.camera,
+            cameras=cameras,
             mic=self.hardware.mic,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
@@ -257,13 +259,20 @@ class CrowFeedApp:
                     except Exception:
                         pass
         if self.hardware is not None and not self.enable_flask:
-            for name in ("camera", "mic"):
-                closer = getattr(getattr(self.hardware, name, None), "close", None)
+            cameras = getattr(self.hardware, "cameras", None) or [self.hardware.camera]
+            for camera in cameras:
+                closer = getattr(camera, "close", None)
                 if callable(closer):
                     try:
                         closer()
                     except Exception:
                         pass
+            closer = getattr(self.hardware.mic, "close", None)
+            if callable(closer):
+                try:
+                    closer()
+                except Exception:
+                    pass
         self._started = False
 
 
