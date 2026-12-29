@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, render_template
+from flask import Flask, Response, jsonify, render_template, request
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 
@@ -137,7 +137,7 @@ def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
     return header + payload
 
 
-def create_app(camera, mic) -> Flask:
+def create_app(camera, mic, get_settings=None, put_settings=None) -> Flask:
     """Serve this camera and mic. shutdown_app() closes both."""
     hub = LiveHub(camera, mic)
     hub.start()
@@ -160,6 +160,23 @@ def create_app(camera, mic) -> Flask:
     @app.route("/sync")
     def sync():
         return jsonify(hub.snapshot())
+
+    @app.route("/settings", methods=["GET", "PUT", "POST"])
+    def settings():
+        if request.method == "GET":
+            if get_settings is None:
+                return jsonify({"ok": False, "error": "settings are not available"}), 503
+            return jsonify(get_settings())
+        if put_settings is None:
+            return jsonify({"ok": False, "error": "settings are not available"}), 503
+        payload = request.get_json(silent=True)
+        try:
+            saved = put_settings(payload)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 500
+        return jsonify(saved)
 
     @app.route("/video")
     def video():

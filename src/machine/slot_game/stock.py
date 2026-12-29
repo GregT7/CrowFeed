@@ -43,3 +43,15 @@ class Stock:
 
     def is_stopped(self) -> bool:
         return not self.can_start_round()
+
+    def set_cutoff(self, cutoff: int) -> None:
+        self.cutoff = int(cutoff)
+
+    def set_foods(self, foods: Iterable[str]) -> None:
+        """Keep remaining servings for foods that stay selected."""
+        new_foods = tuple(foods)
+        remaining = {}
+        for food in new_foods:
+            remaining[food] = self._remaining.get(food, self.starting_stock)
+        self.foods = new_foods
+        self._remaining = remaining
