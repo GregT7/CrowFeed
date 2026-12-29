@@ -7,11 +7,27 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+# Fields that belong on the event itself. Anything else is stored as extras.
+_CORE_FIELDS = {
+    "timestamp",
+    "event_type",
+    "grid",
+    "winning_lines",
+    "foods_dispensed",
+    "remaining_stock",
+    "total_rewards",
+    "locked_press",
+    "stopped_press",
+    "extra",
+    "extras",
+}
+
 
 class EventLog:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, store=None):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.store = store
 
     def write(
         self,
@@ -26,6 +42,7 @@ class EventLog:
         stopped_press: bool = False,
         extra: Optional[dict] = None,
     ) -> dict:
+        extras = dict(extra) if extra else {}
         event = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "event_type": event_type,
@@ -37,10 +54,18 @@ class EventLog:
             "locked_press": bool(locked_press),
             "stopped_press": bool(stopped_press),
         }
-        if extra:
-            event.update(extra)
+        if extras:
+            event.update(extras)
         with self.path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(event) + "\n")
+        if self.store is not None:
+            stored = dict(event)
+            stored["extras"] = extras
+            # Keep flattened JSONL keys, and also the extras object for SQLite.
+            leftover = {key: value for key, value in event.items() if key not in _CORE_FIELDS}
+            if leftover:
+                stored["extras"] = {**extras, **leftover}
+            self.store.insert_event(stored)
         return event
 
     def close(self) -> None:

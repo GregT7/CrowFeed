@@ -1,16 +1,230 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../placeholder_screen.dart';
+import '../live_view/live_session.dart';
+import '../live_view/machine_address.dart';
+import 'logs_client.dart';
 
 /// Story US-L12 in `spec/stories.md`.
-class LogsScreen extends StatelessWidget {
-  const LogsScreen({super.key});
+class LogsScreen extends StatefulWidget {
+  const LogsScreen({super.key, this.client, this.loadAddress});
+
+  final LogsClient? client;
+  final Future<String> Function()? loadAddress;
 
   @override
-  Widget build(BuildContext context) => const PlaceholderScreen(
-    title: 'Logs',
-    plan:
-        'Live events from the machine, with its temperature and free memory, '
-        'and filters.',
-  );
+  State<LogsScreen> createState() => _LogsScreenState();
+}
+
+class _LogsScreenState extends State<LogsScreen> {
+  static const _eventTypes = <String>[
+    '',
+    'round_win',
+    'round_lose',
+    'dispense',
+    'locked_press',
+    'stopped_press',
+  ];
+
+  late final LogsClient _client;
+  late final bool _ownsClient;
+  final _text = TextEditingController();
+  final _since = TextEditingController();
+  final _limit = TextEditingController(text: '50');
+
+  String _eventType = '';
+  String _address = '';
+  List<LogEvent> _events = const [];
+  LogStats? _stats;
+  String? _error;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ownsClient = widget.client == null;
+    _client = widget.client ?? LogsClient();
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _since.dispose();
+    _limit.dispose();
+    if (_ownsClient) _client.close();
+    super.dispose();
+  }
+
+  Future<void> _reload() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final saved = await (widget.loadAddress ?? loadMachineAddress)();
+    final machine = machineUri(saved);
+    if (!mounted) return;
+    if (machine == null) {
+      setState(() {
+        _address = saved;
+        _events = const [];
+        _stats = null;
+        _loading = false;
+        _error = 'Save the machine address on the Live tab first.';
+      });
+      return;
+    }
+    try {
+      final query = LogQuery(
+        eventType: _eventType,
+        text: _text.text,
+        since: _since.text,
+        limit: _limit.text,
+      );
+      final stats = await _client.fetchStats(machine);
+      final events = await _client.fetchLogs(machine, query);
+      if (!mounted) return;
+      setState(() {
+        _address = saved;
+        _stats = stats;
+        _events = events;
+        _loading = false;
+      });
+    } on Exception {
+      if (!mounted) return;
+      setState(() {
+        _address = saved;
+        _loading = false;
+        _error = "Can't reach the machine at $saved.";
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Logs'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: _loading ? null : _reload,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _reload,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          children: [
+            _statsCard(),
+            const SizedBox(height: 12),
+            _filters(),
+            const SizedBox(height: 12),
+            if (_loading) const LinearProgressIndicator(),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(_error!),
+              ),
+            if (_events.isEmpty && _error == null && !_loading)
+              const Text('No events yet.'),
+            for (final event in _events) _eventTile(event),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _statsCard() {
+    final stats = _stats;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _address.isEmpty ? 'Machine address not set' : _address,
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 8),
+            Text('Temperature: ${stats?.temperatureLabel ?? '—'}'),
+            Text('Memory: ${stats?.memoryLabel ?? '—'}'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _filters() {
+    return Column(
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _eventType,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            labelText: 'Event type',
+          ),
+          items: [
+            for (final type in _eventTypes)
+              DropdownMenuItem(
+                value: type,
+                child: Text(type.isEmpty ? 'All' : type),
+              ),
+          ],
+          onChanged: (value) {
+            setState(() => _eventType = value ?? '');
+            _reload();
+          },
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _text,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            labelText: 'Text',
+          ),
+          onSubmitted: (_) => _reload(),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _since,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            labelText: 'Since',
+            helperText: 'ISO timestamp',
+          ),
+          onSubmitted: (_) => _reload(),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _limit,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            labelText: 'Limit',
+          ),
+          onSubmitted: (_) => _reload(),
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton(
+            onPressed: _loading ? null : _reload,
+            child: const Text('Apply filters'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _eventTile(LogEvent event) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(event.summary),
+      subtitle: Text(event.timestamp),
+    );
+  }
 }

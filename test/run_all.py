@@ -22,6 +22,7 @@ TESTS = [
     "08_button_servo.py",
     "09_flask.py",
     "10_full_mock_session.py",
+    "13_sqlite_logs.py",
 ]
 
 
