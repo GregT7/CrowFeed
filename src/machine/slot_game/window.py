@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import threading
 from typing import Optional
 
 import pygame
+from PIL import Image
 
 from slot_game.animator import SpinAnimator
 from slot_game.renderer import DISPLAY_HEIGHT, DISPLAY_WIDTH, SlotRenderer
@@ -61,6 +63,21 @@ class SlotWindow:
 
     def cell_center(self, row: int, col: int) -> tuple[int, int]:
         return self.renderer.cell_center(row, col)
+
+    def snapshot_jpeg(self) -> bytes:
+        """JPEG of the current slot frame, including offscreen and HDMI output."""
+        if self._closed:
+            return b""
+        with self._draw_lock:
+            surface = self.renderer.surface
+            if surface is None:
+                return b""
+            raw = pygame.image.tostring(surface, "RGB")
+            size = surface.get_size()
+        image = Image.frombytes("RGB", size, raw)
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=70)
+        return buffer.getvalue()
 
     def _show(self, render, *args) -> None:
         self._spin.stop()

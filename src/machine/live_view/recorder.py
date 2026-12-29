@@ -1,4 +1,4 @@
-"""Record the live camera, microphone, and a logs snapshot into renameable folders."""
+"""Record camera, microphone, speaker output, screen, and a logs snapshot."""
 
 from __future__ import annotations
 
@@ -12,11 +12,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from live_view.speaker_mix import (
+    SPEAKER_CHANNELS,
+    SPEAKER_RATE,
+    SPEAKER_WIDTH,
+    mix_cues,
+)
+
 META_NAME = "recording.json"
 STILL_NAME = "still.jpg"
 CAMERA_NAME = "camera.avi"
 MIC_NAME = "mic.wav"
 LOGS_NAME = "logs.jsonl"
+SPEAKER_NAME = "speaker.wav"
+SPEAKER_CUES_NAME = "speaker.jsonl"
+SCREEN_NAME = "screen.avi"
+SCREEN_STILL_NAME = "screen.jpg"
 GAPS = ("speaker", "screen")
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,79}$")
@@ -289,10 +300,20 @@ class Recorder:
         self._created = ""
         self._avi: Optional[MjpegAviWriter] = None
         self._wav: Optional[WavWriter] = None
+        self._screen_avi: Optional[MjpegAviWriter] = None
         self._still = b""
+        self._screen_still = b""
         self._video_start = 0.0
         self._audio_start = 0.0
+        self._speaker_start = 0.0
+        self._screen_start = 0.0
         self._frame_count = 0
+        self._screen_frame_count = 0
+        self._speaker_cues: list[dict] = []
+        self.capture_speaker = False
+        self.capture_screen = False
+        self.screen_width = 1024
+        self.screen_height = 600
 
     def recording(self) -> bool:
         with self._lock:
@@ -313,13 +334,19 @@ class Recorder:
             self._folder = folder
             self._created = created
             self._still = b""
+            self._screen_still = b""
             self._video_start = 0.0
             self._audio_start = 0.0
+            self._speaker_start = time.time()
+            self._screen_start = 0.0
             self._frame_count = 0
+            self._screen_frame_count = 0
+            self._speaker_cues = []
             self._avi = None
+            self._screen_avi = None
             self._wav = WavWriter(folder / MIC_NAME, self.sample_rate, self.channels, self.sample_width)
             self._active = True
-            meta = self._meta_dict(created, created, recording=True)
+            meta = self._meta_dict(created, created, recording=True, folder=folder)
             self._write_meta(folder, meta)
             return {"ok": True, "recording": True, "folder": name, "created": created}
 
@@ -334,7 +361,9 @@ class Recorder:
             self._snapshot_logs(folder)
             if self._still:
                 (folder / STILL_NAME).write_bytes(self._still)
-            meta = self._meta_dict(created, updated, recording=False)
+            if self._screen_still:
+                (folder / SCREEN_STILL_NAME).write_bytes(self._screen_still)
+            meta = self._meta_dict(created, updated, recording=False, folder=folder)
             self._write_meta(folder, meta)
             name = folder.name
             self._folder = None
@@ -351,7 +380,9 @@ class Recorder:
                 self._snapshot_logs(folder)
                 if self._still:
                     (folder / STILL_NAME).write_bytes(self._still)
-                self._write_meta(folder, self._meta_dict(created, updated, recording=False))
+                if self._screen_still:
+                    (folder / SCREEN_STILL_NAME).write_bytes(self._screen_still)
+                self._write_meta(folder, self._meta_dict(created, updated, recording=False, folder=folder))
                 self._folder = None
                 self._created = ""
 
@@ -381,6 +412,33 @@ class Recorder:
             if self._audio_start == 0.0:
                 self._audio_start = float(timestamp or time.time())
             self._wav.write(pcm)
+
+    def add_screen_frame(self, jpeg: bytes, timestamp: float) -> None:
+        if not jpeg:
+            return
+        with self._lock:
+            if not self._active or self._folder is None or not self.capture_screen:
+                return
+            if self._screen_avi is None:
+                width, height = jpeg_size(jpeg)
+                self.screen_width = width
+                self.screen_height = height
+                self._screen_avi = MjpegAviWriter(self._folder / SCREEN_NAME, width, height, self.fps)
+                self._screen_start = float(timestamp or time.time())
+            self._screen_avi.write(jpeg)
+            self._screen_frame_count += 1
+            if not self._screen_still or self._screen_frame_count == 1:
+                self._screen_still = jpeg
+
+    def add_speaker_cue(self, cue: dict) -> None:
+        if not cue:
+            return
+        with self._lock:
+            if not self._active or not self.capture_speaker:
+                return
+            stored = dict(cue)
+            stored.pop("path", None)
+            self._speaker_cues.append(stored)
 
     def list_recordings(self) -> dict:
         folders = []
@@ -456,6 +514,11 @@ class Recorder:
                     return path
             if kind != "video":
                 raise RecordingError("no preview", 404)
+            screen_name = str((meta.get("files") or {}).get("screen") or SCREEN_NAME)
+            if target in {screen_name, SCREEN_NAME}:
+                screen_still = directory / SCREEN_STILL_NAME
+                if screen_still.is_file():
+                    return screen_still
         still_name = str(meta.get("main_still") or STILL_NAME)
         try:
             still_name = safe_name(still_name)
@@ -473,14 +536,47 @@ class Recorder:
         self._active = False
         avi = self._avi
         wav = self._wav
+        screen_avi = self._screen_avi
+        folder = self._folder
+        cues = list(self._speaker_cues)
+        speaker_start = self._speaker_start or time.time()
         self._avi = None
         self._wav = None
+        self._screen_avi = None
+        self._speaker_cues = []
         if avi is not None:
             avi.close()
-        elif self._folder is not None:
-            MjpegAviWriter(self._folder / CAMERA_NAME, self.width, self.height, self.fps).close()
+        elif folder is not None:
+            MjpegAviWriter(folder / CAMERA_NAME, self.width, self.height, self.fps).close()
         if wav is not None:
             wav.close()
+        if self.capture_screen and folder is not None:
+            if screen_avi is not None:
+                screen_avi.close()
+            else:
+                MjpegAviWriter(folder / SCREEN_NAME, self.screen_width, self.screen_height, self.fps).close()
+        if self.capture_speaker and folder is not None:
+            self._write_speaker(folder, cues, speaker_start, time.time())
+
+    def _write_speaker(self, folder: Path, cues: list[dict], start: float, end: float) -> None:
+        pcm = mix_cues(cues, start, end, SPEAKER_RATE)
+        writer = WavWriter(folder / SPEAKER_NAME, SPEAKER_RATE, SPEAKER_CHANNELS, SPEAKER_WIDTH)
+        writer.write(pcm)
+        writer.close()
+        lines = []
+        for cue in cues:
+            timestamp = float(cue.get("timestamp") or start)
+            lines.append(
+                json.dumps(
+                    {
+                        "cue": cue.get("cue"),
+                        "timestamp": timestamp,
+                        "offset": timestamp - float(start),
+                        "duration": float(cue.get("duration") or 0.0),
+                    }
+                )
+            )
+        (folder / SPEAKER_CUES_NAME).write_text(("\n".join(lines) + ("\n" if lines else "")), encoding="utf-8")
 
     def _snapshot_logs(self, folder: Path) -> None:
         dest = folder / LOGS_NAME
@@ -523,24 +619,45 @@ class Recorder:
             "files": files,
         }
 
-    def _meta_dict(self, created: str, updated: str, recording: bool) -> dict:
+    def _gaps_for(self, folder: Optional[Path]) -> list[str]:
+        gaps = []
+        if folder is None or not (folder / SPEAKER_NAME).is_file():
+            gaps.append("speaker")
+        if folder is None or not (folder / SCREEN_NAME).is_file():
+            gaps.append("screen")
+        return gaps
+
+    def _meta_dict(self, created: str, updated: str, recording: bool, folder: Optional[Path] = None) -> dict:
+        files = {
+            "camera": CAMERA_NAME,
+            "mic": MIC_NAME,
+            "logs": LOGS_NAME,
+            "still": STILL_NAME,
+        }
+        if folder is not None and (folder / SPEAKER_NAME).is_file():
+            files["speaker"] = SPEAKER_NAME
+            files["speaker_cues"] = SPEAKER_CUES_NAME
+        if folder is not None and (folder / SCREEN_NAME).is_file():
+            files["screen"] = SCREEN_NAME
+            if (folder / SCREEN_STILL_NAME).is_file():
+                files["screen_still"] = SCREEN_STILL_NAME
         return {
             "created": created,
             "updated": updated,
             "main_still": STILL_NAME,
-            "files": {
-                "camera": CAMERA_NAME,
-                "mic": MIC_NAME,
-                "logs": LOGS_NAME,
-                "still": STILL_NAME,
-            },
+            "files": files,
             "video_start": self._video_start,
             "audio_start": self._audio_start,
+            "speaker_start": self._speaker_start,
+            "screen_start": self._screen_start,
             "sample_rate": self.sample_rate,
             "channels": self.channels,
             "sample_width": self.sample_width,
+            "speaker_sample_rate": SPEAKER_RATE,
+            "speaker_channels": SPEAKER_CHANNELS,
+            "speaker_sample_width": SPEAKER_WIDTH,
             "fps": self.fps,
-            "gaps": list(GAPS),
+            "gaps": self._gaps_for(folder),
             "recording": recording,
         }
 

@@ -181,6 +181,8 @@ class CrowFeedApp:
             mic=self.hardware.mic,
             recordings_dir=REPO_ROOT / "recordings",
             log_path=_log_path(self.config),
+            display=self.hardware.display,
+            audio=self.hardware.audio,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))
