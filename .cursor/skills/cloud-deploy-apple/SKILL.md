@@ -1,5 +1,5 @@
 ---
-name: deploy-apple
+name: cloud-deploy-apple
 description: >-
   Builds, signs, and uploads the CrowFeed iPhone app to TestFlight from a macOS
   cloud agent so it can be installed on the phone. Use when the user asks to
