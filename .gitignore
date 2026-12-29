@@ -13,7 +13,7 @@ __pycache__/
 *$py.class
 .venv/
 venv/
-logs/
+/logs/
 *.egg-info/
 .pytest_cache/
 
