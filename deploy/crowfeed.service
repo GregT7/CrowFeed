@@ -1,0 +1,21 @@
+[Unit]
+Description=CrowFeed MVP slot machine and Flask live view
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/CrowFeed
+Environment=PYTHONUNBUFFERED=1
+Environment=CROWFEED_HEADLESS=0
+ExecStart=/usr/bin/python3 src/machine/main.py
+Restart=on-failure
+RestartSec=3
+# Keep the HDMI slot display and Flask live view up while the Pi is powered.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
