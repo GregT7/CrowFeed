@@ -130,7 +130,6 @@ These items are not MVP. They belong to the full design and [`stories.md`](stori
 - R-10.21: After carry, rotation, or shake, food stays in storage, parts do not lodge, and dispense still works. The machine is stable on small inclines, portable, and cleanable without damaging internals. (Confirmed, later) Stories: US-L16, US-L17
 - R-10.22: Food storage and dispense parts are easy for a human to open, sanitize, restock, and debug. Crows cannot pry parts off to reach stored food. Dispensed food is easy for a crow to take. The machine is safe for crows and the operator. (Confirmed, later) Stories: US-L18, US-L19
 - R-10.23: The machine works in Texas heat. Only the operator can toggle power; crows cannot turn it off. On/off state is easy for the operator to see so battery can be conserved. (Confirmed, later) Stories: US-L20, US-L21
-- R-10.24: Counting the remaining rolls is now MVP (M-2.18, M-6.20). Still later: turning the count on or off as a gambling-enable mode, and counting completed rolls. (Confirmed, later) Story: US-L22
 - R-10.25: Dispense is highly reliable. The crow-facing button is easy and reliable for a crow to press. (Confirmed, later) Stories: US-L23, US-L24
 
 ## Compatibility Notes

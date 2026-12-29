@@ -183,6 +183,10 @@ Each hopper has a metering pocket. At rest the pocket sits under the hopper and 
 
 GPIO: keep button 17 and I2S 18/19/21. Default servo pins in `config.json`: peanuts 12, blueberries 13, grapes 16, mealworms 20. Three extra LFD-01M-class servos are required, about $8–15 each. Do not invent Amazon orders for them.
 
+## 2026-12-29 17:44 — Drop gambling-enable mode
+
+Remove the later gambling-enable mode (US-L22, R-10.24) that would turn the roll count on or off or count completed rolls. The MVP count of remaining rolls stays.
+
 ## Unresolved questions
 
 - Hosyond 5-inch display nits; listing watts are 2.3W

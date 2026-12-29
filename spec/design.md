@@ -3,7 +3,7 @@
 
 **Confirmed MVP:** outdoor portable machine; 3x3 vertical reels; idle columns stay still; row/column wins only; editable `win_rate` (default 75), `total_reward_cutoff`, and `roll_limit`; rolls left shown and counted before each roll; start and end animations; multi-food wins; rectangle highlight, then win squares; red X on a loss; peanuts, blueberries, grapes, mealworms; 10 servings each; empty foods leave the reels; the roll limit, the cutoff, or fewer than two foods stops the machine; out-of-food visual and sound; four hopper-gate servo dispensers with metering pockets; ~5-inch HDMI display; speaker and amplifier cues; microphone synced to phone live camera on Wi-Fi; one CSI Camera Module 3 Wide; 3D-printed enclosure; arcade button; battery power; Flask live-view server.
 
-**Later:** mobile app, multi-camera USB hub, recording folders, custom PCB, forward USB-C charge port, VNC/desktop control, field hardening, gambling-enable mode.
+**Later:** mobile app, multi-camera USB hub, recording folders, custom PCB, forward USB-C charge port, VNC/desktop control, field hardening.
 
 **Assumptions:** daytime / fair-weather sessions; camera 0–50°C dry; local Wi-Fi or Pi hotspot; slot symbols are the four foods; one winning line awards one serving; stock counted from successful dispenses; `total_reward_cutoff` 40, the full stock; final `roll_limit` unresolved, 10 for now; owned Hosyond 5-inch display nits unpublished.
 
@@ -334,7 +334,6 @@ These pieces belong in the full machine and stay out of MVP. Stories US-L01–US
 - Dispensed food easy for a crow to take; safe for crows and operator
 - Works in Texas heat
 - Reliable crow button press and reliable dispense
-- Gambling-enable mode turns the MVP roll count on or off, and can count completed rolls instead
 
 ### Other later growth
 - Weatherproof commercial enclosure or IP-rated arcade button

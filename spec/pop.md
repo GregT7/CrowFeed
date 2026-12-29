@@ -59,7 +59,6 @@ CrowFeed is a portable, battery-powered outdoor machine that a crow can operate.
 - Operator can mute the game sounds
 - Unique busy sound if the button is pressed during a round
 - Distinct out-of-food sound with the out-of-food visual
-- Later: a gambling-enable mode that turns the roll count on or off
 
 ### 3.6 Power
 - Portable and rechargeable; the machine stays powered on while switched on

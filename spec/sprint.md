@@ -62,4 +62,4 @@ Goal: production-leaning hardware and field behavior. Not MVP.
 | CF-23 | US-L15, US-L21 | R-10.20, R-10.23 | Desktop control and operator-only power toggle |
 | CF-24 | US-L16, US-L17 | R-10.21 | Carry/shake, incline stability, cleanability |
 | CF-25 | US-L18, US-L19, US-L20 | R-10.22, R-10.23 | Sanitize/restock, crow-proof food, safety, Texas heat |
-| CF-26 | US-L22, US-L23, US-L24 | R-10.24, R-10.25 | Gambling-enable mode, reliable button, reliable dispense |
+| CF-26 | US-L23, US-L24 | R-10.25 | Reliable button, reliable dispense |
