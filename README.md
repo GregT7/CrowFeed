@@ -16,7 +16,7 @@ src/machine/         the machine's Python program
   slot_game/         the slot: rules, stock, rolls, and the pygame drawing
   live_view/         the Flask site that streams the camera and mic to a phone
   pi/                the real display, speaker, camera, mic, button and servo
-src/mobile/          the Flutter phone app; placeholder screens only so far
+src/mobile/          the Flutter phone app; live view of the camera and microphone, other screens still placeholders
 test/                tests, run in number order
   mocks/             stand-ins for the Pi devices, used by --mock and the tests
 assets/              art and sounds

@@ -1,3 +1,8 @@
+# Local notes and secrets
+/temp/
+.env
+*.p8
+
 # Miscellaneous
 *.class
 *.lock
