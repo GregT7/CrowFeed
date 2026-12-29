@@ -216,4 +216,3 @@ Machine endpoints, while CrowFeed is running:
 - `POST /network/ssh/authorized_key` — JSON `{"public_key":"ssh-ed25519 ..."}`. Private keys are rejected.
 
 On Windows the mock records the request under `logs/ssh_access.json` and does not change this PC's SSH service. Applying sshd config and `authorized_keys` still needs a real Pi.
->>>>>>> crfd-18_wifi_ssh

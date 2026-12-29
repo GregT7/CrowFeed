@@ -28,6 +28,7 @@ TESTS = [
     "13_settings.py",
     "13_wifi_ssh.py",
     "14_live_logs.py",
+    "14_health_logs.py",
 ]
 
 

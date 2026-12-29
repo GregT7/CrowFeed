@@ -8,24 +8,35 @@ class LogEvent {
     required this.timestamp,
     required this.eventType,
     required this.summary,
+    this.part = '',
   });
 
   final String timestamp;
   final String eventType;
   final String summary;
+  final String part;
 
   factory LogEvent.fromJson(Map<String, dynamic> json) {
     final type = '${json['event_type'] ?? ''}';
+    final extras = json['extras'];
+    final part = '${json['part'] ?? (extras is Map ? extras['part'] ?? '' : '')}';
+    final detail = '${json['detail'] ?? (extras is Map ? extras['detail'] ?? '' : '')}';
     final foods = json['foods_dispensed'];
     final foodText = foods is List && foods.isNotEmpty ? foods.join(', ') : '';
-    final extras = json['extras'];
     final rolls = extras is Map && extras['rolls_left'] != null
         ? 'rolls ${extras['rolls_left']}'
         : '';
-    final bits = [type, if (foodText.isNotEmpty) foodText, if (rolls.isNotEmpty) rolls];
+    final bits = [
+      type,
+      if (part.isNotEmpty) part,
+      if (detail.isNotEmpty) detail,
+      if (foodText.isNotEmpty) foodText,
+      if (rolls.isNotEmpty) rolls,
+    ];
     return LogEvent(
       timestamp: '${json['timestamp'] ?? ''}',
       eventType: type,
+      part: part,
       summary: bits.join(' · '),
     );
   }
@@ -67,12 +78,14 @@ class LogQuery {
     this.text = '',
     this.since = '',
     this.limit = '50',
+    this.part = '',
   });
 
   final String eventType;
   final String text;
   final String since;
   final String limit;
+  final String part;
 
   Map<String, String> toQuery() {
     return {
@@ -80,6 +93,7 @@ class LogQuery {
       if (text.trim().isNotEmpty) 'text': text.trim(),
       if (since.trim().isNotEmpty) 'since': since.trim(),
       if (limit.trim().isNotEmpty) 'limit': limit.trim(),
+      if (part.trim().isNotEmpty) 'part': part.trim(),
     };
   }
 }

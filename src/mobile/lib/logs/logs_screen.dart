@@ -6,17 +6,22 @@ import '../live_view/live_session.dart';
 import '../live_view/machine_address.dart';
 import 'logs_client.dart';
 
-/// Story US-L12 in `spec/stories.md`.
+/// Stories US-L12 and US-L13 in `spec/stories.md`.
 class LogsScreen extends StatefulWidget {
   const LogsScreen({
     super.key,
+    this.partFilter,
     this.client,
     this.loadAddress,
+    this.onClearFilter,
     this.pollInterval = const Duration(seconds: 1),
   });
 
+  /// When set, only events for this machine part are shown.
+  final String? partFilter;
   final LogsClient? client;
   final Future<String> Function()? loadAddress;
+  final VoidCallback? onClearFilter;
   final Duration pollInterval;
 
   @override
@@ -32,6 +37,7 @@ class _LogsScreenState extends State<LogsScreen> {
     'dispense',
     'locked_press',
     'stopped_press',
+    'health_check',
   ];
 
   late final LogsClient _client;
@@ -50,12 +56,22 @@ class _LogsScreenState extends State<LogsScreen> {
   Timer? _poll;
   int _watchId = 0;
 
+  String get _part => (widget.partFilter ?? '').trim();
+
   @override
   void initState() {
     super.initState();
     _ownsClient = widget.client == null;
     _client = widget.client ?? LogsClient();
     _reload();
+  }
+
+  @override
+  void didUpdateWidget(LogsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.partFilter != widget.partFilter) {
+      _reload();
+    }
   }
 
   @override
@@ -73,6 +89,7 @@ class _LogsScreenState extends State<LogsScreen> {
     text: _text.text,
     since: _since.text,
     limit: _limit.text,
+    part: _part,
   );
 
   Future<void> _reload() async {
@@ -197,6 +214,19 @@ class _LogsScreenState extends State<LogsScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           children: [
+            if (_part.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  children: [
+                    Expanded(child: Text('Part: $_part')),
+                    TextButton(
+                      onPressed: widget.onClearFilter,
+                      child: const Text('Show all'),
+                    ),
+                  ],
+                ),
+              ),
             _statsCard(),
             const SizedBox(height: 12),
             _filters(),

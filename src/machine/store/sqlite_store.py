@@ -122,6 +122,7 @@ class Store:
         text: Optional[str] = None,
         since: Optional[str] = None,
         limit: Optional[int] = None,
+        part: Optional[str] = None,
     ) -> list[dict]:
         clauses = []
         params: list[Any] = []
@@ -141,6 +142,11 @@ class Store:
         needle = (text or "").strip().lower()
         if needle:
             events = [event for event in events if needle in json.dumps(event).lower()]
+        wanted = (part or "").strip()
+        if wanted:
+            from live_view.logs import event_matches_part
+
+            events = [event for event in events if event_matches_part(event, wanted)]
         return events[:cap]
 
     def latest_stats(self) -> Optional[dict]:
@@ -160,7 +166,7 @@ class Store:
         extras = _loads(row["extras"], {})
         if not isinstance(extras, dict):
             extras = {"value": extras}
-        return {
+        event = {
             "id": row["id"],
             "timestamp": row["timestamp"],
             "event_type": row["event_type"],
@@ -173,3 +179,6 @@ class Store:
             "stopped_press": bool(row["stopped_press"]),
             "extras": extras,
         }
+        for key, value in extras.items():
+            event.setdefault(key, value)
+        return event

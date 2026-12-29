@@ -50,7 +50,7 @@ void main() {
     expect(find.text('Not built yet'), findsNothing);
   });
 
-  testWidgets('shows a green check or red X, detail, and tap to rerun', (
+  testWidgets('shows a green check or red X, detail, and refresh to rerun', (
     tester,
   ) async {
     await saveMachineAddress('10.0.0.5');
@@ -87,11 +87,43 @@ void main() {
     expect(find.byIcon(Icons.check_circle), findsOneWidget);
     expect(find.byIcon(Icons.cancel), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('health-servo')));
+    await tester.tap(find.byTooltip('Run the health check again'));
     await tester.pumpAndSettle();
     expect(calls, 2);
     expect(find.text('servo ready'), findsOneWidget);
     expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
     expect(find.byIcon(Icons.cancel), findsNothing);
+  });
+
+  testWidgets('tapping a health icon filters logs for that part', (
+    tester,
+  ) async {
+    await saveMachineAddress('10.0.0.5');
+    String? filtered;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HealthScreen(
+          loadParts: (machine) async {
+            return const PartsReport(
+              ok: true,
+              parts: [
+                PartHealth(name: 'camera', ok: true, detail: 'JPEG frame'),
+                PartHealth(name: 'mic', ok: true, detail: 'PCM samples'),
+              ],
+            );
+          },
+          onFilterLogs: (part) => filtered = part,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tap a part icon to filter logs.'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('health-camera')));
+    await tester.pumpAndSettle();
+    expect(filtered, 'camera');
   });
 }

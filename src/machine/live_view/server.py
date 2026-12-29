@@ -12,6 +12,7 @@ from typing import Optional
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
 from config import REPO_ROOT
+from live_view.logs import query_events, resolve_log_path, write_health_events
 from live_view.parts import check_parts
 from live_view.recorder import Recorder, RecordingError
 from live_view.speaker_mix import cue_record
@@ -337,6 +338,7 @@ def create_app(
     app.config["CROWFEED_SCREEN_THREAD"] = screen_thread
     app.config["CROWFEED_GRAB_SCREEN"] = grab_screen
     app.config["CROWFEED_LOG_STOP"] = log_stop
+    app.config["CROWFEED_LOG_PATH"] = resolve_log_path(log_path) if log_path else None
     from network.routes import register_network_routes
 
     register_network_routes(app, mock=mock)
@@ -351,7 +353,29 @@ def create_app(
 
     @app.route("/health/parts")
     def health_parts():
-        return jsonify(check_parts(hub, app.config.get("CROWFEED_HARDWARE")))
+        report = check_parts(hub, app.config.get("CROWFEED_HARDWARE"))
+        path = app.config.get("CROWFEED_LOG_PATH")
+        store = app.config.get("CROWFEED_STORE")
+        parts = report.get("parts") or []
+        if path is not None:
+            written = write_health_events(path, parts)
+            if store is not None:
+                for event in written:
+                    stored = dict(event)
+                    stored["extras"] = {
+                        "part": event.get("part"),
+                        "ok": event.get("ok"),
+                        "detail": event.get("detail"),
+                    }
+                    store.insert_event(stored)
+        else:
+            for item in parts:
+                mark = "ok" if item.get("ok") else "FAIL"
+                print(
+                    f"health {item.get('name')}: {mark} {item.get('detail') or ''}".rstrip(),
+                    flush=True,
+                )
+        return jsonify(report)
 
     @app.route("/sync")
     def sync():
@@ -418,6 +442,7 @@ def create_app(
         event_type = (request.args.get("event_type") or request.args.get("type") or "").strip() or None
         text = (request.args.get("text") or request.args.get("q") or "").strip() or None
         since = (request.args.get("since") or "").strip() or None
+        part = (request.args.get("part") or "").strip() or None
         limit_raw = request.args.get("limit")
         limit = None
         if limit_raw not in (None, ""):
@@ -425,7 +450,7 @@ def create_app(
                 limit = int(limit_raw)
             except ValueError:
                 return None, (jsonify({"ok": False, "error": "limit must be an integer"}), 400)
-        return (event_type, text, since, limit), None
+        return (event_type, text, since, limit, part), None
 
     def _current_stats():
         store = app.config.get("CROWFEED_STORE")
@@ -436,7 +461,7 @@ def create_app(
             sample = read_stats()
         return sample
 
-    def _log_snapshot(event_type, text, since, limit):
+    def _log_snapshot(event_type, text, since, limit, part=None):
         store = app.config.get("CROWFEED_STORE")
         events = []
         if store is not None:
@@ -445,10 +470,18 @@ def create_app(
                 text=text,
                 since=since,
                 limit=limit,
+                part=part,
+            )
+        elif app.config.get("CROWFEED_LOG_PATH") is not None:
+            events = query_events(
+                app.config.get("CROWFEED_LOG_PATH"),
+                part=part,
+                limit=limit,
             )
         sample = _current_stats()
         return {
             "ok": True,
+            "part": part or "",
             "events": events,
             "timestamp": sample.get("timestamp"),
             "temperature_c": sample.get("temperature_c"),
@@ -460,9 +493,9 @@ def create_app(
         parsed, error = _parse_log_query()
         if error is not None:
             return error
-        event_type, text, since, limit = parsed
-        snapshot = _log_snapshot(event_type, text, since, limit)
-        return jsonify({"ok": True, "events": snapshot["events"]})
+        event_type, text, since, limit, part = parsed
+        snapshot = _log_snapshot(event_type, text, since, limit, part)
+        return jsonify({"ok": True, "part": snapshot["part"], "events": snapshot["events"]})
 
     @app.route("/logs/stats")
     def logs_stats():
@@ -481,12 +514,12 @@ def create_app(
         parsed, error = _parse_log_query()
         if error is not None:
             return error
-        event_type, text, since, limit = parsed
+        event_type, text, since, limit, part = parsed
 
         def generate():
             last = None
             while not log_stop.is_set() and not hub.stopped():
-                payload = _log_snapshot(event_type, text, since, limit)
+                payload = _log_snapshot(event_type, text, since, limit, part)
                 encoded = json.dumps(payload, separators=(",", ":"), default=str)
                 if encoded != last:
                     yield f"data: {encoded}\n\n"

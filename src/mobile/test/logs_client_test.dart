@@ -8,6 +8,7 @@ void main() {
   test('reads /logs and /logs/stats from a local server', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
+    String? seenPart;
     server.listen((request) async {
       request.response.headers.contentType = ContentType.json;
       if (request.uri.path == '/logs/stats') {
@@ -19,6 +20,7 @@ void main() {
           }),
         );
       } else if (request.uri.path == '/logs') {
+        seenPart = request.uri.queryParameters['part'];
         request.response.write(
           jsonEncode({
             'ok': true,
@@ -29,6 +31,7 @@ void main() {
                     request.uri.queryParameters['event_type'] ?? 'round_win',
                 'foods_dispensed': ['peanuts'],
                 'extras': {'rolls_left': 9},
+                'part': seenPart ?? '',
               },
             ],
           }),
@@ -50,6 +53,13 @@ void main() {
     );
     expect(logs, hasLength(1));
     expect(logs.first.eventType, 'round_lose');
+
+    final filtered = await client.fetchLogs(
+      machine,
+      const LogQuery(part: 'camera', limit: '10'),
+    );
+    expect(seenPart, 'camera');
+    expect(filtered.single.part, 'camera');
   });
 
   test('reads live snapshots from /logs/stream', () async {

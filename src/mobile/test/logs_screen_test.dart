@@ -25,6 +25,18 @@ class FakeLogsClient extends LogsClient {
       'foods_dispensed': [],
       'extras': {'rolls_left': 8},
     }),
+    LogEvent.fromJson({
+      'timestamp': '2026-12-29T00:02:00+00:00',
+      'event_type': 'health_check',
+      'part': 'camera',
+      'detail': 'JPEG frame',
+    }),
+    LogEvent.fromJson({
+      'timestamp': '2026-12-29T00:03:00+00:00',
+      'event_type': 'health_check',
+      'part': 'mic',
+      'detail': 'PCM samples',
+    }),
   ];
   LogStats stats = const LogStats(
     temperatureC: 42.0,
@@ -35,7 +47,9 @@ class FakeLogsClient extends LogsClient {
   List<LogEvent> _filtered(LogQuery query) {
     return [
       for (final event in events)
-        if (query.eventType.isEmpty || event.eventType == query.eventType) event,
+        if ((query.eventType.isEmpty || event.eventType == query.eventType) &&
+            (query.part.isEmpty || event.part == query.part))
+          event,
     ];
   }
 
@@ -99,6 +113,15 @@ void main() {
     });
     expect(event.summary, contains('dispense'));
     expect(event.summary, contains('grapes'));
+    final health = LogEvent.fromJson({
+      'timestamp': 't',
+      'event_type': 'health_check',
+      'part': 'servo',
+      'detail': 'servo ready',
+    });
+    expect(health.summary, contains('health_check'));
+    expect(health.summary, contains('servo'));
+    expect(health.summary, contains('servo ready'));
     final stats = LogStats.fromJson({
       'temperature_c': 42.0,
       'free_memory_bytes': 1048576,
@@ -185,5 +208,30 @@ void main() {
     expect(find.text('Temperature: 43.5 °C'), findsOneWidget);
     expect(find.text('Memory: 128 MB free'), findsOneWidget);
     expect(find.text('Apply filters'), findsOneWidget);
+  });
+
+  testWidgets('logs screen shows events and a part filter', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final client = FakeLogsClient();
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LogsScreen(
+          client: client,
+          loadAddress: () async => '10.0.0.5',
+          partFilter: 'camera',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(AppBar, 'Logs'), findsOneWidget);
+    expect(find.text('Part: camera'), findsOneWidget);
+    expect(client.lastQuery?.part, 'camera');
+    expect(find.textContaining('JPEG frame'), findsOneWidget);
+    expect(find.textContaining('PCM samples'), findsNothing);
   });
 }
