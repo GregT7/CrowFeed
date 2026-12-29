@@ -1,32 +1,80 @@
 import 'package:crowfeed/app.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 void main() {
-  testWidgets('opens on the live view and reaches every screen', (
-    tester,
-  ) async {
-    // A small phone, so text that does not fit fails the test.
+  setUp(() {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+  });
+
+  /// Opens the app on a small phone, so text that does not fit fails the test.
+  Future<void> openApp(WidgetTester tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-
     await tester.pumpWidget(const CrowFeedApp());
-    expect(find.widgetWithText(AppBar, 'Live view'), findsOneWidget);
+    await tester.pumpAndSettle();
+  }
 
-    const titles = {
-      'Recordings': 'Recordings',
-      'Logs': 'Logs',
-      'Health': 'Health',
-      'Settings': 'Settings',
-      'Live': 'Live view',
-    };
-    for (final MapEntry(key: tab, value: title) in titles.entries) {
-      await tester.tap(find.widgetWithText(NavigationDestination, tab));
-      await tester.pumpAndSettle();
+  Future<void> openTab(WidgetTester tester, String tab) async {
+    await tester.tap(find.widgetWithText(NavigationDestination, tab));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('opens on the live view and reaches every screen', (
+    tester,
+  ) async {
+    await openApp(tester);
+    expect(find.widgetWithText(AppBar, 'Live view'), findsOneWidget);
+    expect(find.text('Watch'), findsOneWidget);
+
+    const placeholders = ['Recordings', 'Logs', 'Health', 'Settings'];
+    for (final title in placeholders) {
+      await openTab(tester, title);
       expect(find.widgetWithText(AppBar, title), findsOneWidget);
       expect(find.text('Not built yet'), findsOneWidget);
     }
-    expect(find.byType(NavigationDestination), findsNWidgets(titles.length));
+
+    await openTab(tester, 'Live');
+    expect(find.widgetWithText(AppBar, 'Live view'), findsOneWidget);
+    expect(
+      find.byType(NavigationDestination),
+      findsNWidgets(placeholders.length + 1),
+    );
+  });
+
+  testWidgets('live view asks for an address it can use', (tester) async {
+    await openApp(tester);
+    await tester.tap(find.text('Watch'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter an address like 192.168.1.20'), findsOneWidget);
+    expect(find.text('Watch'), findsOneWidget);
+  });
+
+  testWidgets('live view retries, stops, and remembers the address', (
+    tester,
+  ) async {
+    await openApp(tester);
+    await tester.enterText(find.byType(TextField), '10.0.0.5');
+    await tester.tap(find.text('Watch'));
+    // Widget tests answer every request with an error, like a wrong address.
+    await tester.pumpAndSettle();
+    expect(find.textContaining("Can't reach the machine"), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.textContaining("Can't reach the machine"), findsOneWidget);
+
+    await tester.tap(find.text('Stop'));
+    await tester.pumpAndSettle();
+    expect(find.text('Watch'), findsOneWidget);
+
+    // Leaving the screen and coming back starts it afresh.
+    await openTab(tester, 'Logs');
+    await openTab(tester, 'Live');
+    expect(find.widgetWithText(TextField, '10.0.0.5'), findsOneWidget);
   });
 }
