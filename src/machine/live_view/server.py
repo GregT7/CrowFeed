@@ -137,7 +137,7 @@ def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
     return header + payload
 
 
-def create_app(camera, mic) -> Flask:
+def create_app(camera, mic, mock=None) -> Flask:
     """Serve this camera and mic. shutdown_app() closes both."""
     hub = LiveHub(camera, mic)
     hub.start()
@@ -148,6 +148,9 @@ def create_app(camera, mic) -> Flask:
         static_folder=str(PACKAGE_DIR / "static"),
     )
     app.config["CROWFEED_HUB"] = hub
+    from network.routes import register_network_routes
+
+    register_network_routes(app, mock=mock)
 
     @app.route("/")
     def index():

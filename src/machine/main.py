@@ -179,6 +179,7 @@ class CrowFeedApp:
         self.flask_app = create_app(
             camera=self.hardware.camera,
             mic=self.hardware.mic,
+            mock=self.mock,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))

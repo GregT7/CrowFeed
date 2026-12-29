@@ -2,6 +2,7 @@
 /temp/
 .env
 *.p8
+*.nmconnection
 
 # Miscellaneous
 *.class
