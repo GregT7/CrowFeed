@@ -17,14 +17,15 @@ from live_view.recorder import (
     MIC_NAME,
     SCREEN_NAME,
     SPEAKER_NAME,
+    COMBINED_NAME,
     Recorder,
     RecordingError,
     jpeg_size,
     safe_name,
+    track_file,
     utc_now,
 )
 
-COMBINED_NAME = "combined.mp4"
 VIDEO_SOURCES = ("camera", "screen")
 AUDIO_SOURCES = ("mic", "speaker")
 SOURCES = VIDEO_SOURCES + AUDIO_SOURCES
@@ -38,14 +39,10 @@ def ffmpeg_path() -> Optional[str]:
 
 
 def source_files(directory: Path, meta: dict) -> dict:
-    mapped = meta.get("files") or {}
     found = {}
-    for source, default in DEFAULT_FILES.items():
-        try:
-            name = safe_name(str(mapped.get(source) or default))
-        except RecordingError:
-            name = default
-        if (directory / name).is_file():
+    for source in DEFAULT_FILES:
+        name = track_file(directory, meta, source)
+        if name:
             found[source] = name
     return found
 

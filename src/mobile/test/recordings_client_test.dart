@@ -12,6 +12,7 @@ void main() {
   late RecordingsClient client;
   var recording = false;
   var folders = <Map<String, Object>>[];
+  final requested = <String?>[];
 
   setUp(() async {
     recording = false;
@@ -19,6 +20,9 @@ void main() {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       final path = request.uri.path;
+      if (path.contains('/playback')) {
+        requested.add(request.uri.queryParameters['file']);
+      }
       request.response.headers.contentType = ContentType.json;
       if (path == '/recordings' && request.method == 'GET') {
         request.response.write(
@@ -41,9 +45,9 @@ void main() {
             'name': 'session',
             'created': '2026-01-01T00:00:00+00:00',
             'updated': '2026-01-01T00:00:02+00:00',
-            'main_still': 'still.jpg',
+            'main_still': 'main_camera_still.jpg',
             'files': [
-              {'name': 'camera.avi', 'kind': 'video', 'size': 12},
+              {'name': 'main_camera.avi', 'kind': 'video', 'size': 12},
             ],
           },
         ];
@@ -80,14 +84,16 @@ void main() {
             'audio_start': 1.0,
             'has_video': true,
             'has_audio': true,
-            'camera': 'camera.avi',
-            'mic': 'mic.wav',
-            'logs': 'logs.jsonl',
+            'camera': 'main_camera.avi',
+            'mic': 'microphone.wav',
+            'logs': 'machine_logs.jsonl',
           }),
         );
       } else if (path.contains('/playback/frame/')) {
         request.response.headers.contentType = ContentType('image', 'jpeg');
         request.response.add(_jpeg);
+      } else if (path.endsWith('/playback/frames')) {
+        request.response.add([1, 2, 3]);
       } else if (path.endsWith('/playback/audio')) {
         request.response.headers.contentType = ContentType('audio', 'wav');
         request.response.add([0x52, 0x49, 0x46, 0x46]);
@@ -150,10 +156,10 @@ void main() {
 
     expect(await client.preview('renamed'), _jpeg);
 
-    await client.renameFile('renamed', 'mic.wav', 'room.wav');
+    await client.renameFile('renamed', 'microphone.wav', 'room.wav');
     final info = await client.playback('renamed');
     expect(info.hasVideo, isTrue);
-    expect(info.mic, 'mic.wav');
+    expect(info.mic, 'microphone.wav');
     expect(await client.playbackFrame('renamed', 0), _jpeg);
     expect(await client.playbackAudio('renamed'), [0x52, 0x49, 0x46, 0x46]);
 
@@ -173,8 +179,18 @@ void main() {
     final video = File('${dir.path}/video.mp4');
     await client.downloadCombined('renamed', video);
     expect(await video.readAsBytes(), [0, 0, 0, 24]);
-    final file = File('${dir.path}/camera.avi');
-    await client.download('renamed', 'camera.avi', file);
+    final file = File('${dir.path}/main_camera.avi');
+    await client.download('renamed', 'main_camera.avi', file);
     expect(await file.readAsBytes(), [0, 0, 0, 24]);
+  });
+
+  test('asks for playback of one file', () async {
+    requested.clear();
+    const file = 'game display.mp4';
+    await client.playback('renamed', file: file);
+    await client.playbackFrame('renamed', 0, file: file);
+    expect(await client.playbackFrames('renamed', file: file), [1, 2, 3]);
+    await client.playbackAudio('renamed', file: file);
+    expect(requested, [file, file, file, file]);
   });
 }

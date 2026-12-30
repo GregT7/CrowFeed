@@ -40,22 +40,34 @@ class RecordingsClient {
     });
   }
 
-  Future<PlaybackInfo> playback(String folder) async {
+  String _playbackPath(String folder, String part, String? file) {
+    final path = '/recordings/${Uri.encodeComponent(folder)}/playback$part';
+    return file == null ? path : '$path?file=${Uri.encodeQueryComponent(file)}';
+  }
+
+  /// Playback details for the recording, or for one [file] in it.
+  Future<PlaybackInfo> playback(String folder, {String? file}) async {
     final payload = await _json(
       'GET',
-      '/recordings/${Uri.encodeComponent(folder)}/playback',
+      _playbackPath(folder, '', file),
+      null,
+      // The machine decodes an MP4 before it answers.
+      file == null ? const Duration(seconds: 8) : const Duration(minutes: 5),
     );
     return PlaybackInfo.fromJson(payload);
   }
 
-  Future<Uint8List> playbackFrame(String folder, int index) {
-    return _bytes(
-      '/recordings/${Uri.encodeComponent(folder)}/playback/frame/$index',
-    );
+  Future<Uint8List> playbackFrame(String folder, int index, {String? file}) {
+    return _bytes(_playbackPath(folder, '/frame/$index', file));
   }
 
-  Future<Uint8List> playbackAudio(String folder) {
-    return _bytes('/recordings/${Uri.encodeComponent(folder)}/playback/audio');
+  /// Every frame of a playback as an MJPEG AVI.
+  Future<Uint8List> playbackFrames(String folder, {String? file}) {
+    return _bytes(_playbackPath(folder, '/frames', file));
+  }
+
+  Future<Uint8List> playbackAudio(String folder, {String? file}) {
+    return _bytes(_playbackPath(folder, '/audio', file));
   }
 
   Future<CombineStatus> combine(String folder, List<String> sources) async {
@@ -125,13 +137,14 @@ class RecordingsClient {
     String method,
     String path, [
     Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 8),
   ]) async {
     final request = await _client.openUrl(method, machine.resolve(path));
     if (body != null) {
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(body));
     }
-    final response = await request.close().timeout(const Duration(seconds: 8));
+    final response = await request.close().timeout(timeout);
     final text = await utf8.decodeStream(response);
     final payload = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
     if (payload is! Map<String, dynamic>) {
@@ -217,7 +230,10 @@ class RecordingFolder {
   List<String> get combinable => [
     for (final source in combineSources)
       if (sources?.contains(source) ??
-          files.any((file) => file.name.startsWith('$source.')))
+          files.any((file) {
+            final name = file.name.toLowerCase();
+            return name.startsWith('$source.') || name == combineFiles[source];
+          }))
         source,
   ];
 
@@ -249,7 +265,11 @@ class RecordingFolder {
       name: json['name'] as String? ?? '',
       created: json['created'] as String? ?? '',
       updated: json['updated'] as String? ?? '',
-      mainStill: json['main_still'] as String? ?? 'still.jpg',
+      mainStill:
+          json['main_still'] as String? ??
+          (files.any((file) => file.name == 'still.jpg')
+              ? 'still.jpg'
+              : 'main_camera_still.jpg'),
       files: files,
       sources: json['sources'] is List ? _strings(json['sources']) : null,
     );
@@ -258,6 +278,14 @@ class RecordingFolder {
 
 const combineSources = ['camera', 'screen', 'mic', 'speaker'];
 const videoSources = {'camera', 'screen'};
+
+/// File names the machine gives each combinable track.
+const combineFiles = {
+  'camera': 'main_camera.avi',
+  'screen': 'game_display.avi',
+  'mic': 'microphone.wav',
+  'speaker': 'speaker_audio.wav',
+};
 
 List<String> _strings(Object? value) => [
   for (final item in value is List ? value : const []) item.toString(),
@@ -331,7 +359,15 @@ class PlaybackInfo {
     this.camera,
     this.mic,
     this.logs,
+    this.decoded = false,
+    this.width = 0,
+    this.height = 0,
   });
+
+  /// True when the machine decoded the video, such as an MP4, into frames.
+  final bool decoded;
+  final int width;
+  final int height;
 
   final String folder;
   final double fps;
@@ -363,6 +399,9 @@ class PlaybackInfo {
     'camera': camera,
     'mic': mic,
     'logs': logs,
+    'decoded': decoded,
+    'width': width,
+    'height': height,
   };
 
   factory PlaybackInfo.fromJson(Map<String, dynamic> json) {
@@ -381,6 +420,9 @@ class PlaybackInfo {
       camera: json['camera'] as String?,
       mic: json['mic'] as String?,
       logs: json['logs'] as String?,
+      decoded: json['decoded'] == true,
+      width: (json['width'] as num?)?.toInt() ?? 0,
+      height: (json['height'] as num?)?.toInt() ?? 0,
     );
   }
 }

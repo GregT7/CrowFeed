@@ -89,6 +89,7 @@ class LiveHub:
         self._threads = []
         self._started = False
         self._frame_listeners = []
+        self._camera_listeners = []
         self._audio_listeners = []
         self._has_display = False
         self._display_viewers = 0
@@ -222,6 +223,16 @@ class LiveHub:
             if callback in self._frame_listeners:
                 self._frame_listeners.remove(callback)
 
+    def add_camera_listener(self, callback) -> None:
+        """Call callback(camera_id, jpeg, timestamp) for every non-default camera."""
+        with self._lock:
+            self._camera_listeners.append(callback)
+
+    def remove_camera_listener(self, callback) -> None:
+        with self._lock:
+            if callback in self._camera_listeners:
+                self._camera_listeners.remove(callback)
+
     def add_audio_listener(self, callback) -> None:
         with self._lock:
             self._audio_listeners.append(callback)
@@ -231,9 +242,9 @@ class LiveHub:
             if callback in self._audio_listeners:
                 self._audio_listeners.remove(callback)
 
-    def latest_jpeg(self) -> bytes:
+    def latest_jpeg(self, camera_id: Optional[str] = None) -> bytes:
         with self._lock:
-            return self._frames[self.default_camera_id]["jpeg"]
+            return self._frames[camera_id or self.default_camera_id]["jpeg"]
 
     def _pump_video(self, camera_id: str) -> None:
         camera = self.cameras[camera_id]
@@ -254,10 +265,18 @@ class LiveHub:
                         if camera_id == self.default_camera_id
                         else []
                     )
+                    camera_listeners = (
+                        [] if camera_id == self.default_camera_id else list(self._camera_listeners)
+                    )
                     self._frame_ready.notify_all()
                 for callback in listeners:
                     try:
                         callback(jpeg, timestamp)
+                    except Exception:
+                        pass
+                for callback in camera_listeners:
+                    try:
+                        callback(camera_id, jpeg, timestamp)
                     except Exception:
                         pass
         except Exception:
@@ -331,6 +350,11 @@ def create_app(
         recorder.screen_height = int(getattr(display, "height", 600) or 600)
         hub.enable_display()
     hub.add_frame_listener(recorder.add_frame)
+    extra_cameras = [camera_id for camera_id in hub.camera_order if camera_id != hub.default_camera_id]
+    for camera_id in extra_cameras:
+        extra = hub.cameras[camera_id]
+        recorder.add_camera(camera_id, camera_name_of(extra, camera_id), float(getattr(extra, "fps", 0.0) or 0.0))
+    hub.add_camera_listener(recorder.add_camera_frame)
     hub.add_audio_listener(recorder.add_audio)
 
     capture_stop = threading.Event()
@@ -675,6 +699,10 @@ def create_app(
             latest = hub.latest_jpeg()
             if latest:
                 recorder.add_frame(latest, time.time())
+            for camera_id in extra_cameras:
+                latest = hub.latest_jpeg(camera_id)
+                if latest:
+                    recorder.add_camera_frame(camera_id, latest, time.time())
             grab_screen()
             return jsonify(result)
         except RecordingError as exc:
@@ -735,25 +763,37 @@ def create_app(
             return _recording_error(exc)
         return send_file(path, max_age=0, as_attachment=False, download_name=path.name)
 
+    def _playback_file() -> Optional[str]:
+        return (request.args.get("file") or "").strip() or None
+
     @app.route("/recordings/<folder>/playback")
     def recordings_playback(folder):
         try:
-            return jsonify(recorder.playback_info(folder))
+            return jsonify(recorder.playback_info(folder, _playback_file()))
         except RecordingError as exc:
             return _recording_error(exc)
 
     @app.route("/recordings/<folder>/playback/frame/<int:index>")
     def recordings_playback_frame(folder, index):
         try:
-            jpeg = recorder.playback_frame(folder, index)
+            jpeg = recorder.playback_frame(folder, index, _playback_file())
         except RecordingError as exc:
             return _recording_error(exc)
         return Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-cache"})
 
+    @app.route("/recordings/<folder>/playback/frames")
+    def recordings_playback_frames(folder):
+        try:
+            path = recorder.playback_video_path(folder, _playback_file())
+        except RecordingError as exc:
+            return _recording_error(exc)
+        return send_file(path, mimetype="video/x-msvideo", max_age=0, as_attachment=False, download_name="frames.avi")
+
     @app.route("/recordings/<folder>/playback/video")
     def recordings_playback_video(folder):
+        filename = _playback_file()
         try:
-            info = recorder.playback_info(folder)
+            info = recorder.playback_info(folder, filename)
         except RecordingError as exc:
             return _recording_error(exc)
         fps = max(float(info.get("fps") or 8.0), 1.0)
@@ -762,7 +802,7 @@ def create_app(
         def generate():
             for index in range(frame_count):
                 try:
-                    jpeg = recorder.playback_frame(folder, index)
+                    jpeg = recorder.playback_frame(folder, index, filename)
                 except RecordingError:
                     break
                 header = (
@@ -784,11 +824,7 @@ def create_app(
     @app.route("/recordings/<folder>/playback/audio")
     def recordings_playback_audio(folder):
         try:
-            info = recorder.playback_info(folder)
-            mic = info.get("mic")
-            if not mic:
-                raise RecordingError("mic recording not found", 404)
-            path = recorder.file_path(folder, mic)
+            path = recorder.playback_audio_path(folder, _playback_file())
         except RecordingError as exc:
             return _recording_error(exc)
         return send_file(path, mimetype="audio/wav", max_age=0, as_attachment=False, download_name=path.name)
@@ -857,6 +893,7 @@ def shutdown_app(app: Flask) -> None:
     if recorder is not None:
         if hub is not None:
             hub.remove_frame_listener(recorder.add_frame)
+            hub.remove_camera_listener(recorder.add_camera_frame)
             hub.remove_audio_listener(recorder.add_audio)
         recorder.close()
     if hub is not None:

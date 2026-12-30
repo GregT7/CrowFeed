@@ -8,6 +8,7 @@ import '../format.dart';
 import '../live_view/live_session.dart';
 import '../live_view/machine_address.dart';
 import '../theme.dart';
+import 'file_screen.dart';
 import 'phone_export.dart';
 import 'playback_screen.dart';
 import 'recordings_client.dart';
@@ -47,6 +48,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   RecordingSortOrder _sortOrder = RecordingSortOrder.descending;
   final _previews = <String, Uint8List>{};
   final _filePreviews = <String, Future<Uint8List>>{};
+  final _pauses = ValueNotifier<int>(0);
   final _sources = <String>{...combineSources};
   AutoCombine _auto = const AutoCombine();
   String? _exportNote;
@@ -61,6 +63,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   @override
   void dispose() {
     if (_ownsClient) _client?.close();
+    _pauses.dispose();
     super.dispose();
   }
 
@@ -185,16 +188,14 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     }
   }
 
-  Future<void> _play(RecordingFolder folder) async {
+  Future<void> _openFile(RecordingFolder folder, RecordingFile file) async {
     final client = _client;
     if (client == null) return;
+    _pauses.value++;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (context) => PlaybackScreen(
-          client: client,
-          folder: folder.name,
-          recording: folder,
-        ),
+        builder: (context) =>
+            RecordingFileScreen(client: client, folder: folder, file: file),
       ),
     );
   }
@@ -373,6 +374,16 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   @override
   Widget build(BuildContext context) {
     final open = _open;
+    return PopScope(
+      canPop: open == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _open = null);
+      },
+      child: _scaffold(open),
+    );
+  }
+
+  Widget _scaffold(RecordingFolder? open) {
     return Scaffold(
       appBar: AppBar(
         flexibleSpace: const WoodBar(),
@@ -503,7 +514,8 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
               : Image.memory(
                   preview,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const PixelIcon(Icons.folder, size: 40),
+                  errorBuilder: (_, _, _) =>
+                      const PixelIcon(Icons.folder, size: 40),
                 ),
         ),
         title: Text(folder.name),
@@ -530,68 +542,76 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
 
   Widget _fileList(RecordingFolder folder) {
     final ready = !_busy && !_inProgress(folder);
-    return ListView(
+    final client = _client;
+    // A column keeps the player alive while the list scrolls.
+    return SingleChildScrollView(
+      key: PageStorageKey('folder:${folder.created}'),
       padding: const EdgeInsets.all(16),
-      children: [
-        if (_inProgress(folder))
-          const Padding(
-            padding: EdgeInsets.only(bottom: 12),
-            child: Text('Stop this recording on Live to play or export it.'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_inProgress(folder))
+            const Padding(
+              padding: EdgeInsets.only(bottom: 12),
+              child: Text('Stop this recording on Live to play or export it.'),
+            )
+          else if (client != null)
+            RecordingPlayer(
+              key: ValueKey('player:${folder.created}:${folder.updated}'),
+              client: client,
+              folder: folder.name,
+              recording: folder,
+              pauses: _pauses,
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => _renameFolder(folder),
+              icon: const PixelIcon(Icons.edit),
+              label: const Text('Rename Folder'),
+            ),
           ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: () => _renameFolder(folder),
-            icon: const PixelIcon(Icons.edit),
-            label: const Text('Rename Folder'),
+          OutlinedButton.icon(
+            onPressed: ready ? () => _exportFiles(folder) : null,
+            icon: const PixelIcon(Icons.phone_iphone),
+            label: const Text('Export Files to Phone'),
           ),
-        ),
-        FilledButton.icon(
-          onPressed: ready ? () => _play(folder) : null,
-          icon: const PixelIcon(Icons.play_arrow),
-          label: const Text('Play Recording'),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: ready ? () => _exportFiles(folder) : null,
-          icon: const PixelIcon(Icons.phone_iphone),
-          label: const Text('Export Files to Phone'),
-        ),
-        const SizedBox(height: 16),
-        for (final file in folder.files) _fileTile(folder, file),
-        const SizedBox(height: 16),
-        PixelPanel(
-          title: 'Combine Into Video',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final source in folder.combinable)
+          const SizedBox(height: 16),
+          for (final file in folder.files) _fileTile(folder, file),
+          const SizedBox(height: 16),
+          PixelPanel(
+            title: 'Combine Into Video',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final source in folder.combinable)
+                  CheckboxListTile(
+                    key: Key('source-$source'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_sourceLabel(source)),
+                    value: _sources.contains(source),
+                    onChanged: _busy
+                        ? null
+                        : (value) => _toggleSource(source, value),
+                  ),
                 CheckboxListTile(
-                  key: Key('source-$source'),
+                  key: const Key('auto-combine'),
                   contentPadding: EdgeInsets.zero,
-                  title: Text(_sourceLabel(source)),
-                  value: _sources.contains(source),
-                  onChanged: _busy
-                      ? null
-                      : (value) => _toggleSource(source, value),
+                  title: const Text('Auto Combine New Recordings'),
+                  value: _auto.enabled,
+                  onChanged: _busy ? null : (on) => _saveAuto(on == true),
                 ),
-              CheckboxListTile(
-                key: const Key('auto-combine'),
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Auto Combine New Recordings'),
-                value: _auto.enabled,
-                onChanged: _busy ? null : (on) => _saveAuto(on == true),
-              ),
-              const SizedBox(height: 8),
-              FilledButton.icon(
-                onPressed: ready ? () => _combine(folder) : null,
-                icon: const PixelIcon(Icons.photo_library),
-                label: const Text('Save Video to Photos'),
-              ),
-            ],
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: ready ? () => _combine(folder) : null,
+                  icon: const PixelIcon(Icons.photo_library),
+                  label: const Text('Save Video to Photos'),
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -604,70 +624,85 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   };
 
   Widget _fileTile(RecordingFolder folder, RecordingFile file) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: SizedBox(
-        width: 56,
-        height: 56,
-        child: _filePreview(folder, file),
-      ),
-      title: Text(file.name),
-      subtitle: Text(titleCase(file.kind)),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            tooltip: 'Export File to Phone',
-            icon: const PixelIcon(Icons.ios_share),
-            onPressed: _busy || _inProgress(folder)
-                ? null
-                : () => _exportFiles(folder, file),
-          ),
-          IconButton(
-            tooltip: 'Rename File',
-            icon: const PixelIcon(Icons.edit),
-            onPressed: () => _renameFile(folder, file),
-          ),
-        ],
+    final (_, accent) = fileStyle(file);
+    return PixelTile(
+      key: Key('file-${file.name}'),
+      border: accent,
+      child: ListTile(
+        contentPadding: const EdgeInsets.only(left: 8),
+        onTap: _inProgress(folder) ? null : () => _openFile(folder, file),
+        leading: SizedBox(
+          width: 56,
+          height: 56,
+          child: _filePreview(folder, file),
+        ),
+        title: Text(file.name),
+        subtitle: Text(
+          titleCase(file.kind),
+          style: TextStyle(color: Color.lerp(accent, Colors.white, 0.3)),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: 'Export File to Phone',
+              icon: const PixelIcon(Icons.ios_share),
+              onPressed: _busy || _inProgress(folder)
+                  ? null
+                  : () => _exportFiles(folder, file),
+            ),
+            IconButton(
+              tooltip: 'Rename File',
+              icon: const PixelIcon(Icons.edit),
+              onPressed: () => _renameFile(folder, file),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _filePreview(RecordingFolder folder, RecordingFile file) {
     final client = _client;
-    if (file.kind == 'video' || file.kind == 'still') {
-      final fallback = PixelIcon(
-        file.kind == 'still' ? Icons.image : Icons.movie,
-        size: 40,
-      );
-      if (client == null || _inProgress(folder)) return fallback;
-      final key = folder.mediaKey('file:${file.kind}', file.size);
-      final future = _filePreviews[key] ??= _cache.media(
-        client.machine,
-        key,
-        () => client.preview(folder.name, file.name),
-      );
-      return FutureBuilder<Uint8List>(
-        future: future,
-        builder: (context, snapshot) {
-          final bytes = snapshot.data;
-          if (bytes == null || bytes.length < 2) return fallback;
-          return Image.memory(
-            bytes,
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => fallback,
-          );
-        },
-      );
-    }
-    final icon = switch (file.kind) {
-      'audio' => Icons.audiotrack,
-      'logs' => Icons.list_alt,
-      'meta' => Icons.description,
-      'export' => Icons.archive,
-      _ => Icons.insert_drive_file,
-    };
-    return PixelIcon(icon, size: 40);
+    final (icon, accent) = fileStyle(file);
+    final fallback = Center(child: PixelIcon(icon, size: 40, color: accent));
+    if (file.kind != 'video' && file.kind != 'still') return fallback;
+    if (client == null || _inProgress(folder)) return fallback;
+    final key = folder.mediaKey('file:${file.name}', file.size);
+    final future = _filePreviews[key] ??= _cache.media(
+      client.machine,
+      key,
+      () => client.preview(folder.name, file.name),
+    );
+    return FutureBuilder<Uint8List>(
+      future: future,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes == null || bytes.length < 2) return fallback;
+        return Image.memory(
+          bytes,
+          fit: BoxFit.cover,
+          frameBuilder: (context, child, frame, _) {
+            if (frame == null) return fallback;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                child,
+                Align(
+                  alignment: Alignment.bottomRight,
+                  child: Container(
+                    color: Pixel.ink,
+                    padding: const EdgeInsets.all(2),
+                    child: PixelIcon(icon, size: 20, color: accent),
+                  ),
+                ),
+              ],
+            );
+          },
+          errorBuilder: (_, _, _) => fallback,
+        );
+      },
+    );
   }
 
   void _toggleSource(String source, bool? value) {

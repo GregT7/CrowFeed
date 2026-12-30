@@ -317,6 +317,7 @@ These pieces belong in the full machine and stay out of MVP. Stories US-L01–US
 - Folder preview from the main recording; video/screen previews; generic icons for audio and logs
 - Rename folders and files; sort by created or updated, asc or desc
 - Speaker-output file stored so it can sync with video
+- Files are named `main_camera.avi`, `main_camera_still.jpg`, `usb_camera.avi`, `usb_camera_still.jpg`, `game_display.avi`, `game_display_still.jpg`, `microphone.wav`, `speaker_audio.wav`, `speaker_cues.jsonl`, `machine_logs.jsonl`, and `recording.json`; older folders keep their short names
 
 ### Custom PCB and charge port (later)
 - Replace breadboard wiring after the prototype mechanism and pin map are stable

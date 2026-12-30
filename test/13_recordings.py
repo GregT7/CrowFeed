@@ -161,6 +161,111 @@ def check_display_stream(base: str, app, display, failures: list) -> None:
         failures.append(f"default video size {jpeg_size(frame)!r}")
 
 
+def check_extra_cameras_and_files(root: Path, failures: list) -> None:
+    from mocks.camera import MockCamera
+    from mocks.mic import MockMic
+    from live_view.recorder import Recorder, RecordingError, jpeg_size, read_avi_frame
+    from live_view.server import create_app, shutdown_app
+    from pi.usb_camera import UsbCamera
+
+    recordings = root / "multi"
+    app = create_app(
+        cameras=[
+            MockCamera(width=160, height=120, fps=10),
+            UsbCamera(width=96, height=72, fps=10),
+            MockCamera(width=80, height=60, fps=10, camera_id="Side View", name="Side View"),
+        ],
+        mic=MockMic(sample_rate=16000, chunk_ms=40),
+        recordings_dir=recordings,
+        log_path=root / "multi.jsonl",
+    )
+    client = app.test_client()
+    try:
+        folder = client.post("/recordings/start").get_json()["folder"]
+        time.sleep(0.5)
+        client.post("/recordings/stop")
+        session = recordings / folder
+        meta = json.loads((session / "recording.json").read_text(encoding="utf-8"))
+        files = meta.get("files") or {}
+        for key, size in (("usb_camera", (96, 72)), ("side_view_camera", (80, 60))):
+            video, still = session / f"{key}.avi", session / f"{key}_still.jpg"
+            if files.get(key) != video.name or files.get(f"{key}_still") != still.name:
+                failures.append(f"{key} missing from files map {files!r}")
+                continue
+            if not video.is_file() or jpeg_size(read_avi_frame(video, 0)) != size:
+                failures.append(f"{video.name} did not record its own camera")
+            if not still.is_file() or jpeg_size(still.read_bytes()) != size:
+                failures.append(f"{still.name} did not come from its own camera")
+            with client.get(f"/recordings/{folder}/files/{video.name}/preview") as response:
+                if jpeg_size(response.data) != size:
+                    failures.append(f"{video.name} preview used another camera")
+            info = client.get(f"/recordings/{folder}/playback?file={video.name}").get_json()
+            if info.get("camera") != video.name or (info.get("width"), info.get("height")) != size:
+                failures.append(f"{video.name} playback info {info!r}")
+            frame = client.get(f"/recordings/{folder}/playback/frame/0?file={video.name}").data
+            if jpeg_size(frame) != size:
+                failures.append(f"{video.name} playback frame used another camera")
+            with client.get(f"/recordings/{folder}/playback/frames?file={video.name}") as response:
+                if response.data[8:12] != b"AVI ":
+                    failures.append(f"{video.name} frames were not an AVI")
+
+        main_info = client.get(f"/recordings/{folder}/playback").get_json()
+        if main_info.get("camera") != "main_camera.avi":
+            failures.append(f"default playback used {main_info.get('camera')!r}")
+        audio = client.get(f"/recordings/{folder}/playback?file=microphone.wav").get_json()
+        if audio.get("has_video") or not audio.get("has_audio") or audio.get("mic") != "microphone.wav":
+            failures.append(f"audio playback info {audio!r}")
+        with client.get(f"/recordings/{folder}/playback/audio?file=microphone.wav") as response:
+            if response.data[:4] != b"RIFF":
+                failures.append("audio file playback was not a WAV")
+        for query, status in (("recording.json", 400), ("missing.avi", 404), ("../x.avi", 400)):
+            reply = client.get(f"/recordings/{folder}/playback?file={query}")
+            if reply.status_code != status:
+                failures.append(f"playback of {query} status {reply.status_code}")
+
+        (session / "main_camera.avi").unlink()
+        (session / "combined.mp4").write_bytes(b"x")
+        recorder = app.config["CROWFEED_RECORDER"]
+        for candidate in (meta, {}):
+            found = recorder._source_files(session, candidate)
+            if "camera" in found:
+                failures.append(f"another video was taken for the main camera: {found!r}")
+    finally:
+        shutdown_app(app)
+
+    legacy_root = root / "legacy"
+    legacy = legacy_root / "old"
+    legacy.mkdir(parents=True)
+    for old, new in (
+        ("camera.avi", "usb_camera.avi"),
+        ("still.jpg", "usb_camera_still.jpg"),
+        ("mic.wav", "microphone.wav"),
+        ("logs.jsonl", "machine_logs.jsonl"),
+        ("screen.avi", "usb_camera.avi"),
+        ("screen.jpg", "side_view_camera_still.jpg"),
+    ):
+        (legacy / old).write_bytes((session / new).read_bytes())
+    recorder = Recorder(legacy_root)
+    try:
+        info = recorder.playback_info("old")
+        if (info["camera"], info["mic"], info["logs"]) != ("camera.avi", "mic.wav", "logs.jsonl"):
+            failures.append(f"legacy playback {info!r}")
+        listed = recorder.list_recordings()["folders"][0]
+        if listed["sources"] != ["camera", "screen", "mic"] or listed["main_still"] != "still.jpg":
+            failures.append(f"legacy listing {listed!r}")
+        if recorder.preview_path("old").name != "still.jpg":
+            failures.append("legacy preview missed still.jpg")
+        if recorder.preview_path("old", "screen.avi").name != "screen.jpg":
+            failures.append("legacy screen preview missed screen.jpg")
+        recorder.rename_file("old", "camera.avi", "front.avi")
+        if recorder.playback_info("old")["camera"] != "front.avi":
+            failures.append("renamed legacy camera was lost")
+    except RecordingError as exc:
+        failures.append(f"legacy recording failed: {exc}")
+    finally:
+        recorder.close()
+
+
 def main() -> int:
     failures = []
     server = None
@@ -276,59 +381,59 @@ def main() -> int:
                 if meta.get("recording"):
                     failures.append("recording.json still marked recording")
 
-            camera_path = session / "camera.avi"
-            mic_path = session / "mic.wav"
-            logs_path = session / "logs.jsonl"
-            still_path = session / str(meta.get("main_still") or "still.jpg")
+            camera_path = session / "main_camera.avi"
+            mic_path = session / "microphone.wav"
+            logs_path = session / "machine_logs.jsonl"
+            still_path = session / str(meta.get("main_still") or "main_camera_still.jpg")
             if not camera_path.is_file() or camera_path.stat().st_size < 16:
-                failures.append("camera.avi missing or empty")
+                failures.append("main_camera.avi missing or empty")
             else:
                 header = camera_path.read_bytes()[:12]
                 if header[:4] != b"RIFF" or header[8:12] != b"AVI ":
-                    failures.append(f"camera.avi header {header!r}")
+                    failures.append(f"main_camera.avi header {header!r}")
             if not mic_path.is_file() or mic_path.stat().st_size < 44:
-                failures.append("mic.wav missing or empty")
+                failures.append("microphone.wav missing or empty")
             else:
                 header = mic_path.read_bytes()[:12]
                 if header[:4] != b"RIFF" or header[8:12] != b"WAVE":
-                    failures.append(f"mic.wav header {header!r}")
+                    failures.append(f"microphone.wav header {header!r}")
             if not logs_path.is_file() or "session_start" not in logs_path.read_text(encoding="utf-8"):
-                failures.append("logs.jsonl missing the snapshot")
+                failures.append("machine_logs.jsonl missing the snapshot")
             if not still_path.is_file() or still_path.read_bytes()[:2] != b"\xff\xd8":
                 failures.append("main still is not a JPEG")
 
-            speaker_path = session / "speaker.wav"
-            speaker_cues_path = session / "speaker.jsonl"
-            screen_path = session / "screen.avi"
-            screen_still_path = session / "screen.jpg"
+            speaker_path = session / "speaker_audio.wav"
+            speaker_cues_path = session / "speaker_cues.jsonl"
+            screen_path = session / "game_display.avi"
+            screen_still_path = session / "game_display_still.jpg"
             if not speaker_path.is_file() or speaker_path.stat().st_size < 44:
-                failures.append("speaker.wav missing or empty")
+                failures.append("speaker_audio.wav missing or empty")
             else:
                 header = speaker_path.read_bytes()[:12]
                 if header[:4] != b"RIFF" or header[8:12] != b"WAVE":
-                    failures.append(f"speaker.wav header {header!r}")
+                    failures.append(f"speaker_audio.wav header {header!r}")
                 with wave.open(str(speaker_path), "rb") as handle:
                     frames = handle.readframes(handle.getnframes())
                     if handle.getframerate() <= 0 or handle.getnframes() <= 0:
-                        failures.append("speaker.wav has no timeline")
+                        failures.append("speaker_audio.wav has no timeline")
                     if frames == b"\x00" * len(frames):
-                        failures.append("speaker.wav is silent after a cue")
+                        failures.append("speaker_audio.wav is silent after a cue")
             if not speaker_cues_path.is_file():
-                failures.append("speaker.jsonl missing")
+                failures.append("speaker_cues.jsonl missing")
             else:
                 cue_lines = [json.loads(line) for line in speaker_cues_path.read_text(encoding="utf-8").splitlines() if line.strip()]
                 if not cue_lines or cue_lines[0].get("cue") != "start":
-                    failures.append(f"speaker.jsonl cues {cue_lines!r}")
+                    failures.append(f"speaker_cues.jsonl cues {cue_lines!r}")
                 elif "timestamp" not in cue_lines[0] or "offset" not in cue_lines[0]:
-                    failures.append(f"speaker.jsonl missing timestamps {cue_lines[0]!r}")
+                    failures.append(f"speaker_cues.jsonl missing timestamps {cue_lines[0]!r}")
             if not screen_path.is_file() or screen_path.stat().st_size < 16:
-                failures.append("screen.avi missing or empty")
+                failures.append("game_display.avi missing or empty")
             else:
                 header = screen_path.read_bytes()[:12]
                 if header[:4] != b"RIFF" or header[8:12] != b"AVI ":
-                    failures.append(f"screen.avi header {header!r}")
+                    failures.append(f"game_display.avi header {header!r}")
             if not screen_still_path.is_file() or screen_still_path.read_bytes()[:2] != b"\xff\xd8":
-                failures.append("screen.jpg is not a JPEG")
+                failures.append("game_display_still.jpg is not a JPEG")
             if meta.get("gaps"):
                 failures.append(f"gaps still listed: {meta.get('gaps')!r}")
             for key in ("video_start", "audio_start", "speaker_start", "screen_start"):
@@ -348,18 +453,18 @@ def main() -> int:
                 if response.status != 200 or preview[:2] != b"\xff\xd8":
                     failures.append("folder preview was not a JPEG")
 
-            with http_get(base + f"/recordings/{folder_url}/files/camera.avi/preview") as response:
+            with http_get(base + f"/recordings/{folder_url}/files/main_camera.avi/preview") as response:
                 preview = response.read()
                 if preview[:2] != b"\xff\xd8":
                     failures.append("video preview was not a JPEG")
 
-            with http_get(base + f"/recordings/{folder_url}/files/screen.avi/preview") as response:
+            with http_get(base + f"/recordings/{folder_url}/files/game_display.avi/preview") as response:
                 preview = response.read()
                 if preview[:2] != b"\xff\xd8":
                     failures.append("screen preview was not a JPEG")
 
             expect_http_error(
-                base + f"/recordings/{folder_url}/files/mic.wav/preview",
+                base + f"/recordings/{folder_url}/files/microphone.wav/preview",
                 "GET",
                 None,
                 404,
@@ -367,10 +472,10 @@ def main() -> int:
                 "audio preview",
             )
 
-            with http_get(base + f"/recordings/{folder_url}/files/mic.wav") as response:
+            with http_get(base + f"/recordings/{folder_url}/files/microphone.wav") as response:
                 body = response.read()
                 if body[:4] != b"RIFF":
-                    failures.append("fetch mic.wav did not return WAV bytes")
+                    failures.append("fetch microphone.wav did not return WAV bytes")
 
             with http_get(base + f"/recordings/{folder_url}/files/recording.json") as response:
                 fetched = read_json(response)
@@ -379,13 +484,13 @@ def main() -> int:
 
             with http_post(
                 base + "/recordings/rename_file",
-                {"folder": folder, "file": "mic.wav", "name": "room.wav"},
+                {"folder": folder, "file": "microphone.wav", "name": "room.wav"},
             ) as response:
                 renamed = read_json(response)
                 if renamed.get("file") != "room.wav":
                     failures.append(f"rename file payload {renamed!r}")
-            if not (session / "room.wav").is_file() or (session / "mic.wav").exists():
-                failures.append("mic.wav was not renamed to room.wav")
+            if not (session / "room.wav").is_file() or (session / "microphone.wav").exists():
+                failures.append("microphone.wav was not renamed to room.wav")
 
             with http_post(
                 base + "/recordings/rename",
@@ -479,6 +584,8 @@ def main() -> int:
             names = [item["name"] for item in restarted.list_recordings()["folders"]]
             if ".counter" in names or "morning_session" not in names:
                 failures.append(f"recording list {names!r}")
+
+            check_extra_cameras_and_files(tmp_path, failures)
 
     except Exception as exc:
         failures.append(f"exception: {exc}")

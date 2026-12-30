@@ -1,12 +1,16 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crowfeed/cache.dart';
 import 'package:crowfeed/format.dart';
+import 'package:crowfeed/recordings/file_screen.dart';
 import 'package:crowfeed/recordings/phone_export.dart';
+import 'package:crowfeed/recordings/playback_screen.dart';
 import 'package:crowfeed/recordings/recording_media.dart';
 import 'package:crowfeed/recordings/recordings_client.dart';
 import 'package:crowfeed/recordings/recordings_screen.dart';
+import 'package:crowfeed/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -184,11 +188,11 @@ RecordingFolder _folder({
     name: name,
     created: created,
     updated: updated,
-    mainStill: 'still.jpg',
+    mainStill: 'main_camera_still.jpg',
     files: [
-      RecordingFile(name: 'camera.avi', kind: 'video', size: 10),
-      RecordingFile(name: 'mic.wav', kind: 'audio', size: 10),
-      RecordingFile(name: 'logs.jsonl', kind: 'logs', size: 10),
+      RecordingFile(name: 'main_camera.avi', kind: 'video', size: 10),
+      RecordingFile(name: 'microphone.wav', kind: 'audio', size: 10),
+      RecordingFile(name: 'machine_logs.jsonl', kind: 'logs', size: 10),
     ],
   );
 }
@@ -249,24 +253,37 @@ void main() {
 
     await tester.tap(find.text('morning'));
     await tester.pumpAndSettle();
-    expect(find.text('camera.avi'), findsOneWidget);
-    expect(find.text('mic.wav'), findsOneWidget);
-    expect(find.text('logs.jsonl'), findsOneWidget);
+    expect(find.text('main_camera.avi'), findsOneWidget);
+    expect(find.text('microphone.wav'), findsOneWidget);
+    expect(find.text('machine_logs.jsonl'), findsOneWidget);
     expect(find.byIcon(Icons.audiotrack), findsOneWidget);
     expect(find.byIcon(Icons.list_alt), findsOneWidget);
-    expect(find.text('Play Recording'), findsOneWidget);
-    expect(find.byTooltip('Rename File'), findsNWidgets(3));
-    expect(find.text('Export Files to Phone'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Save Video to Photos'), 200);
-    expect(find.text('Save Video to Photos'), findsOneWidget);
-
-    await tester.scrollUntilVisible(find.text('Play Recording'), -200);
-    await tester.tap(find.text('Play Recording'));
-    await tester.pumpAndSettle();
-    expect(find.text('Play morning'), findsOneWidget);
+    expect(find.text('Play Recording'), findsNothing);
+    expect(find.byType(RecordingPlayer), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byType(RecordingPlayer)).dy,
+      lessThan(tester.getTopLeft(find.text('Rename Folder')).dy),
+    );
     expect(find.text('Play'), findsOneWidget);
     expect(client.files, 1);
     expect(client.frames, 0);
+    expect(find.byTooltip('Rename File'), findsNWidgets(3));
+    expect(find.text('Export Files to Phone'), findsOneWidget);
+
+    final tile = tester.widget<PixelTile>(
+      find.byKey(const Key('file-microphone.wav')),
+    );
+    expect(tile.border, Pixel.teal);
+    final icon = tester.widget<PixelIcon>(
+      find.byWidgetPredicate(
+        (widget) => widget is PixelIcon && widget.icon == Icons.audiotrack,
+      ),
+    );
+    expect(icon.color, Pixel.teal);
+
+    await tester.scrollUntilVisible(find.text('Save Video to Photos'), 200);
+    expect(find.text('Save Video to Photos'), findsOneWidget);
+    expect(find.byType(RecordingPlayer), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(
@@ -305,15 +322,23 @@ void main() {
     await tester.tap(find.text('morning'));
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.text('Export Files to Phone'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Export Files to Phone'));
     await tester.pumpAndSettle();
-    expect(client.downloaded, ['camera.avi', 'mic.wav', 'logs.jsonl']);
+    expect(client.downloaded, [
+      'main_camera.avi',
+      'microphone.wav',
+      'machine_logs.jsonl',
+    ]);
     expect(phone.shared, 3);
 
     client.downloaded.clear();
+    await tester.ensureVisible(find.byTooltip('Export File to Phone').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Export File to Phone').first);
     await tester.pumpAndSettle();
-    expect(client.downloaded, ['camera.avi']);
+    expect(client.downloaded, ['main_camera.avi']);
 
     final mic = find.byKey(const Key('source-mic'));
     await tester.scrollUntilVisible(mic, 200);
@@ -336,6 +361,215 @@ void main() {
     expect(client.exported, ['camera']);
     expect(phone.video, endsWith('morning.mp4'));
     expect(find.text('Saved the combined video to Photos.'), findsOneWidget);
+  });
+
+  testWidgets('plays, mutes, and scrubs the inline recording', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final client = _FakeClient([
+      _folder(name: 'morning', created: '2026-01-01', updated: '2026-01-02'),
+    ])..frameCount = 80;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: pixelTheme(),
+        home: RecordingsScreen(client: client),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('morning'));
+    await tester.pumpAndSettle();
+
+    String clock() =>
+        tester.widget<Text>(find.byKey(const Key('playback-time'))).data!;
+    Color? playColor() => tester
+        .widget<FilledButton>(find.byKey(const Key('play-pause')))
+        .style!
+        .backgroundColor!
+        .resolve({});
+    Uint8List shown() =>
+        (tester
+                    .widget<Image>(
+                      find.descendant(
+                        of: find.byType(RecordingPlayer),
+                        matching: find.byType(Image),
+                      ),
+                    )
+                    .image
+                as MemoryImage)
+            .bytes;
+
+    expect(clock(), '0:00 / 0:10');
+    expect(playColor(), Pixel.green);
+    await tester.tap(find.byKey(const Key('play-pause')));
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(playColor(), Pixel.orange);
+    expect(find.text('Pause'), findsOneWidget);
+    expect(clock(), '0:01 / 0:10');
+
+    await tester.tap(find.byTooltip('Mute'));
+    await tester.pump();
+    expect(find.byTooltip('Unmute'), findsOneWidget);
+    await tester.tap(find.byTooltip('Unmute'));
+    await tester.pump();
+    expect(find.byTooltip('Mute'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('play-pause')));
+    await tester.pump();
+    expect(playColor(), Pixel.green);
+
+    final before = shown();
+    final bar = tester.getRect(find.byKey(const Key('scrub-bar')));
+    final drag = await tester.startGesture(
+      Offset(bar.left + 30, bar.center.dy),
+    );
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump();
+    await drag.moveTo(Offset(bar.right - 40, bar.center.dy));
+    await tester.pump();
+    expect(identical(shown(), before), isFalse);
+    final scrubbed = tester.widget<Slider>(find.byKey(const Key('scrub-bar')));
+    expect(scrubbed.value, greaterThan(5));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Play'), findsOneWidget);
+  });
+
+  testWidgets('opens every kind of file and goes back to the folder', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final folder = RecordingFolder(
+      name: 'morning',
+      created: '2026-01-01',
+      updated: '2026-01-02',
+      mainStill: 'main_camera_still.jpg',
+      files: [
+        RecordingFile(name: 'main_camera.avi', kind: 'video', size: 10),
+        RecordingFile(name: 'game_display.avi', kind: 'video', size: 10),
+        RecordingFile(name: 'combined.mp4', kind: 'video', size: 10),
+        RecordingFile(name: 'microphone.wav', kind: 'audio', size: 10),
+        RecordingFile(name: 'main_camera_still.jpg', kind: 'still', size: 10),
+        RecordingFile(name: 'recording.json', kind: 'meta', size: 10),
+        RecordingFile(name: 'machine_logs.jsonl', kind: 'logs', size: 10),
+        RecordingFile(name: 'notes.txt', kind: 'logs', size: 10),
+      ],
+    );
+    Uint8List text(String value) => Uint8List.fromList(utf8.encode(value));
+    final client = _FakeClient([folder])
+      ..contents.addAll({
+        'main_camera_still.jpg': _jpeg,
+        'recording.json': text('{"fps":8}'),
+        'machine_logs.jsonl': text(
+          '{"timestamp":"2026-01-01T00:00:00+00:00","event_type":"health",'
+          '"part":"camera","detail":"warm"}\n{"other":1}\n',
+        ),
+        'notes.txt': text('hello crow'),
+      });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: pixelTheme(),
+        home: RecordingsScreen(client: client),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('morning'));
+    await tester.pumpAndSettle();
+
+    Future<void> open(String name) async {
+      final tile = find.text(name);
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(find.byType(RecordingFileScreen), findsOneWidget);
+    }
+
+    Future<void> back({bool system = false}) async {
+      if (system) {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(find.byTooltip('Back to Folder'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(RecordingFileScreen), findsNothing);
+      expect(find.byTooltip('Back to Folders'), findsOneWidget);
+      expect(find.text('morning'), findsOneWidget);
+    }
+
+    await open('game_display.avi');
+    expect(client.played.last, 'game_display.avi');
+    expect(client.fetched, contains('game_display.avi'));
+    expect(find.byKey(const Key('scrub-bar')), findsOneWidget);
+    expect(find.byKey(const Key('mute')), findsOneWidget);
+    await back();
+
+    await open('combined.mp4');
+    expect(client.played.last, 'combined.mp4');
+    expect(client.decoded, ['combined.mp4']);
+    expect(find.byKey(const Key('play-pause')), findsOneWidget);
+    await back(system: true);
+
+    await open('microphone.wav');
+    expect(client.played.last, 'microphone.wav');
+    expect(find.text('Audio'), findsOneWidget);
+    expect(find.byKey(const Key('scrub-bar')), findsOneWidget);
+    await back();
+
+    await open('main_camera_still.jpg');
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    await back(system: true);
+
+    await open('recording.json');
+    expect(find.text('{\n  "fps": 8\n}'), findsOneWidget);
+    expect(find.byType(SelectableText), findsOneWidget);
+    await back();
+
+    await open('machine_logs.jsonl');
+    expect(find.text('Health'), findsOneWidget);
+    expect(find.text('Camera'), findsOneWidget);
+    expect(find.text('warm'), findsOneWidget);
+    expect(find.text('{\n  "other": 1\n}'), findsOneWidget);
+    await back();
+
+    await open('notes.txt');
+    expect(find.text('hello crow'), findsOneWidget);
+    await back();
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Recordings'), findsOneWidget);
+  });
+
+  test('finds combinable tracks under new and old names', () {
+    RecordingFolder named(List<String> names) => RecordingFolder(
+      name: 'x',
+      created: 'a',
+      updated: 'b',
+      mainStill: '',
+      files: [
+        for (final name in names) RecordingFile(name: name, kind: '', size: 1),
+      ],
+    );
+    expect(named(combineFiles.values.toList()).combinable, combineSources);
+    expect(
+      named(['camera.avi', 'screen.avi', 'mic.wav', 'speaker.wav']).combinable,
+      combineSources,
+    );
+    expect(named(['usb_camera.avi']).combinable, isEmpty);
+  });
+
+  test('reads speaker cues and formats the clock', () {
+    final cue = parseLogEntries(
+      '{"cue":"start","timestamp":1767225600.5,"offset":0.25}',
+    ).single;
+    expect(cue.event, 'Start');
+    expect(cue.time, isNotEmpty);
+    expect(cue.details, 'Offset: 0.25');
+    expect(formatClock(65), '1:05');
+    expect(formatClock(3725), '1:02:05');
   });
 
   test('reads frames from an AVI', () {
@@ -377,10 +611,17 @@ class _FakeClient extends RecordingsClient {
   int files = 0;
   int frames = 0;
 
+  int frameCount = 1;
+  final contents = <String, Uint8List>{};
+  final fetched = <String>[];
+  final played = <String?>[];
+  final decoded = <String?>[];
+
   @override
   Future<Uint8List> fetchFile(String folder, String file) async {
     files += 1;
-    return _aviBytes();
+    fetched.add(file);
+    return contents[file] ?? _aviBytes(frameCount);
   }
 
   @override
@@ -408,33 +649,47 @@ class _FakeClient extends RecordingsClient {
   Future<void> renameFile(String folder, String file, String name) async {}
 
   @override
-  Future<PlaybackInfo> playback(String folder) async {
+  Future<PlaybackInfo> playback(String folder, {String? file}) async {
+    played.add(file);
+    final audioOnly = file?.endsWith('.wav') ?? false;
     return PlaybackInfo(
       folder: folder,
       fps: 8,
-      frameCount: 1,
+      frameCount: audioOnly ? 0 : frameCount,
       duration: 0.1,
       sampleRate: 16000,
       channels: 1,
       sampleWidth: 2,
       videoStart: 0,
       audioStart: 0,
-      hasVideo: true,
+      hasVideo: !audioOnly,
       hasAudio: true,
-      camera: 'camera.avi',
-      mic: 'mic.wav',
-      logs: 'logs.jsonl',
+      decoded: file?.endsWith('.mp4') ?? false,
+      camera: audioOnly ? null : file ?? 'main_camera.avi',
+      mic: 'microphone.wav',
+      logs: 'machine_logs.jsonl',
     );
   }
 
   @override
-  Future<Uint8List> playbackFrame(String folder, int index) async {
+  Future<Uint8List> playbackFrame(
+    String folder,
+    int index, {
+    String? file,
+  }) async {
     frames += 1;
     return _jpeg;
   }
 
   @override
-  Future<Uint8List> playbackAudio(String folder) async => _wavBytes();
+  Future<Uint8List> playbackFrames(String folder, {String? file}) async {
+    decoded.add(file);
+    return _aviBytes(frameCount);
+  }
+
+  @override
+  Future<Uint8List> playbackAudio(String folder, {String? file}) async =>
+      _wavBytes();
 
   final downloaded = <String>[];
   AutoCombine auto = const AutoCombine();
@@ -497,14 +752,16 @@ class _FakeDirectory extends Fake implements Directory {
   Future<FileSystemEntity> delete({bool recursive = false}) async => this;
 }
 
-Uint8List _aviBytes() {
+Uint8List _aviBytes([int count = 1]) {
   final size = ByteData(4)..setUint32(0, _jpeg.length, Endian.little);
   return Uint8List.fromList([
     ...'movi'.codeUnits,
-    ...'00dc'.codeUnits,
-    ...size.buffer.asUint8List(),
-    ..._jpeg,
-    if (_jpeg.length.isOdd) 0,
+    for (var i = 0; i < count; i++) ...[
+      ...'00dc'.codeUnits,
+      ...size.buffer.asUint8List(),
+      ..._jpeg,
+      if (_jpeg.length.isOdd) 0,
+    ],
     ...'idx1'.codeUnits,
     0,
     0,

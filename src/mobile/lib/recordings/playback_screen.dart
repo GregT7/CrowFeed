@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -9,29 +11,51 @@ import '../theme.dart';
 import 'recording_media.dart';
 import 'recordings_client.dart';
 
-/// Plays one recording folder: camera frames, plus mic audio when it is there.
+/// A clock such as `1:05`.
+String formatClock(double seconds) {
+  final total = seconds.isFinite && seconds > 0 ? seconds.floor() : 0;
+  final hours = total ~/ 3600;
+  final minutes = total % 3600 ~/ 60;
+  final rest = (total % 60).toString().padLeft(2, '0');
+  if (hours > 0) {
+    return '$hours:${minutes.toString().padLeft(2, '0')}:$rest';
+  }
+  return '$minutes:$rest';
+}
+
+/// Plays a recording, or one video or audio [file] in it.
 ///
-/// Playback uses MJPEG frames from `camera.avi` and PCM from `mic.wav`.
-/// Speaker and screen tracks are not recorded on this ticket.
-class PlaybackScreen extends StatefulWidget {
-  const PlaybackScreen({
+/// Frames come from `main_camera.avi` and sound from `microphone.wav` unless
+/// [file] names another video or WAV.
+class RecordingPlayer extends StatefulWidget {
+  const RecordingPlayer({
     super.key,
     required this.client,
     required this.folder,
     this.recording,
+    this.file,
+    this.title = 'Recording',
+    this.pauses,
   });
+
+  /// Pauses playback whenever this notifies.
+  final Listenable? pauses;
 
   final RecordingsClient client;
   final String folder;
 
   /// The listed recording, used to find media saved on the phone.
   final RecordingFolder? recording;
+  final String? file;
+  final String title;
 
   @override
-  State<PlaybackScreen> createState() => _PlaybackScreenState();
+  State<RecordingPlayer> createState() => _RecordingPlayerState();
 }
 
-class _PlaybackScreenState extends State<PlaybackScreen> {
+class _RecordingPlayerState extends State<RecordingPlayer> {
+  static const _tick = Duration(milliseconds: 40);
+
   final _sound = SoundPlayer();
   PlaybackInfo? _info;
   WavPcm? _wav;
@@ -40,20 +64,52 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   String? _error;
   bool _busy = true;
   bool _playing = false;
-  int _index = 0;
+  bool _muted = false;
+  bool _scrubbing = false;
+  bool _resume = false;
+  double _position = 0;
+  int _index = -1;
+  int _wanted = -1;
+  bool _fetching = false;
   int _pcmOffset = 0;
-  Timer? _frameTimer;
-  Timer? _audioTimer;
+  Timer? _timer;
+
+  double get _fps {
+    final fps = _info?.fps ?? 8;
+    return fps <= 0 ? 8 : fps;
+  }
+
+  bool get _hasVideo {
+    final info = _info;
+    return info != null && info.hasVideo && info.frameCount > 0;
+  }
+
+  double get _duration {
+    final info = _info;
+    if (info == null) return 0;
+    final video = _hasVideo ? info.frameCount / _fps : 0.0;
+    final wav = _wav;
+    var audio = 0.0;
+    if (wav != null) {
+      final rate = wav.sampleRate * wav.channels * wav.sampleWidth;
+      if (rate > 0) audio = wav.pcm.length / rate;
+    }
+    final longest = math.max(video, audio);
+    if (longest > 0) return longest;
+    return _hasVideo || wav != null ? info.duration : 0;
+  }
 
   @override
   void initState() {
     super.initState();
+    widget.pauses?.addListener(pause);
     _load();
   }
 
   @override
   void dispose() {
-    _stopTimers();
+    widget.pauses?.removeListener(pause);
+    _timer?.cancel();
     _sound.stop();
     super.dispose();
   }
@@ -63,10 +119,11 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       final client = widget.client;
       final cache = AppCache.instance;
       final recording = widget.recording;
+      final file = widget.file;
       final info = await _playbackInfo(client, cache, recording);
       int sizeOf(String? name) {
-        for (final file in recording?.files ?? const <RecordingFile>[]) {
-          if (file.name == name) return file.size;
+        for (final item in recording?.files ?? const <RecordingFile>[]) {
+          if (item.name == name) return item.size;
         }
         return 0;
       }
@@ -77,9 +134,11 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         Future<Uint8List> Function() load,
       ) {
         if (recording == null) return load();
+        // A combined video can be rebuilt at the same size.
+        final version = info.decoded ? ':${recording.updated}' : '';
         return cache.media(
           client.machine,
-          recording.mediaKey(what, sizeOf(name)),
+          recording.mediaKey('$what:${name ?? ''}$version', sizeOf(name)),
           load,
           keepInMemory: false,
         );
@@ -90,9 +149,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         try {
           wav = parseWav(
             await saved(
-              'mic',
+              info.decoded ? 'decoded-audio' : 'audio',
               info.mic,
-              () => client.playbackAudio(widget.folder),
+              () => client.playbackAudio(widget.folder, file: file),
             ),
           );
         } on Exception {
@@ -106,11 +165,17 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         if (camera != null) {
           try {
             frames = parseAviFrames(
-              await saved(
-                'camera',
-                camera,
-                () => client.fetchFile(widget.folder, camera),
-              ),
+              info.decoded
+                  ? await saved(
+                      'decoded-video',
+                      camera,
+                      () => client.playbackFrames(widget.folder, file: file),
+                    )
+                  : await saved(
+                      'video',
+                      camera,
+                      () => client.fetchFile(widget.folder, camera),
+                    ),
             );
           } on Exception {
             frames = const [];
@@ -118,7 +183,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         }
         first = frames.isNotEmpty
             ? frames.first
-            : await client.playbackFrame(widget.folder, 0);
+            : await client.playbackFrame(widget.folder, 0, file: file);
       }
       if (!mounted) return;
       setState(() {
@@ -126,13 +191,16 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         _frames = frames;
         _wav = wav;
         _frame = first;
+        _index = first == null ? -1 : 0;
         _busy = false;
       });
     } on Exception catch (error) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = error.toString();
+        _error = error is HttpException
+            ? error.message
+            : "Couldn't load this recording.";
       });
     }
   }
@@ -142,93 +210,141 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     AppCache cache,
     RecordingFolder? recording,
   ) async {
-    if (recording == null) return client.playback(widget.folder);
-    final key = 'playback:${recording.created}:${recording.updated}';
+    final file = widget.file;
+    if (recording == null) return client.playback(widget.folder, file: file);
+    final key =
+        'playback:${recording.created}:${recording.updated}'
+        '${file == null ? '' : ':file:$file'}';
     final known = await cache.read(client.machine, key, PlaybackInfo.fromJson);
     if (known != null) return known.value;
-    final info = await client.playback(widget.folder);
+    final info = await client.playback(widget.folder, file: file);
     cache.write(client.machine, key, info.toJson());
     return info;
   }
 
   void _toggle() {
     if (_playing) {
-      _pause();
+      pause();
     } else {
       _play();
     }
   }
 
   void _play() {
-    final info = _info;
-    if (info == null) return;
-    if (_index >= info.frameCount && info.frameCount > 0) {
-      _index = 0;
-      _pcmOffset = 0;
-    }
+    if (_info == null || _duration <= 0) return;
+    if (_position >= _duration) _seek(0);
+    _syncAudio();
     setState(() => _playing = true);
-    final fps = info.fps <= 0 ? 8.0 : info.fps;
-    _frameTimer = Timer.periodic(
-      Duration(milliseconds: (1000 / fps).round().clamp(20, 1000)),
-      (_) => _advanceFrame(),
-    );
-    if (_wav != null) {
-      _audioTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
-        _feedAudio();
-      });
-      _feedAudio();
-    }
+    _timer?.cancel();
+    _timer = Timer.periodic(_tick, (_) => _advance());
   }
 
-  void _pause() {
-    _stopTimers();
+  /// Stops playback where it is.
+  void pause() {
+    _timer?.cancel();
+    _timer = null;
+    _resume = false;
     _sound.stop();
-    if (mounted) setState(() => _playing = false);
+    if (mounted && _playing) setState(() => _playing = false);
   }
 
-  void _stopTimers() {
-    _frameTimer?.cancel();
-    _audioTimer?.cancel();
-    _frameTimer = null;
-    _audioTimer = null;
-  }
-
-  Future<void> _advanceFrame() async {
-    final info = _info;
-    if (!_playing || info == null || !info.hasVideo) return;
-    final next = _index + 1;
-    if (next >= info.frameCount) {
-      _pause();
+  void _advance() {
+    if (!_playing || !mounted) return;
+    final end = _duration;
+    final next = math.min(end, _position + _tick.inMilliseconds / 1000);
+    _seek(next);
+    if (next >= end) {
+      pause();
       return;
     }
-    try {
-      final jpeg = next < _frames.length
-          ? _frames[next]
-          : await widget.client.playbackFrame(widget.folder, next);
-      if (!mounted || !_playing) return;
-      final old = _frame;
-      if (old != null) MemoryImage(old).evict();
-      setState(() {
-        _index = next;
-        _frame = jpeg;
-      });
-    } on Exception {
-      _pause();
+    _feedAudio();
+  }
+
+  void _seek(double seconds) {
+    setState(() => _position = seconds.clamp(0.0, _duration));
+    if (!_hasVideo) return;
+    final index = (_position * _fps).floor().clamp(0, _info!.frameCount - 1);
+    if (index < _frames.length) {
+      _show(index, _frames[index]);
+    } else if (index != _index) {
+      _wanted = index;
+      _fetchWanted();
     }
+  }
+
+  void _show(int index, Uint8List jpeg) {
+    if (index == _index) return;
+    final old = _frame;
+    if (old != null) MemoryImage(old).evict();
+    setState(() {
+      _index = index;
+      _frame = jpeg;
+    });
+  }
+
+  /// Loads frames one at a time, skipping to the latest one asked for.
+  Future<void> _fetchWanted() async {
+    if (_fetching) return;
+    _fetching = true;
+    try {
+      while (mounted && _wanted >= 0 && _wanted != _index) {
+        final index = _wanted;
+        final jpeg = await widget.client.playbackFrame(
+          widget.folder,
+          index,
+          file: widget.file,
+        );
+        if (!mounted) return;
+        _show(index, jpeg);
+      }
+    } on Exception {
+      if (mounted) pause();
+    } finally {
+      _fetching = false;
+    }
+  }
+
+  void _startScrub(double _) {
+    final wasPlaying = _playing;
+    pause();
+    _resume = wasPlaying;
+    setState(() => _scrubbing = true);
+  }
+
+  void _endScrub(double value) {
+    _seek(value);
+    setState(() => _scrubbing = false);
+    if (_resume && _position < _duration) _play();
+    _resume = false;
+  }
+
+  void _toggleMute() {
+    setState(() => _muted = !_muted);
+    if (_muted) {
+      _sound.stop();
+    } else {
+      _syncAudio();
+    }
+  }
+
+  int _offsetAt(double seconds) {
+    final wav = _wav!;
+    final frame = wav.channels * wav.sampleWidth;
+    return ((seconds * wav.sampleRate).floor() * frame).clamp(
+      0,
+      wav.pcm.length,
+    );
+  }
+
+  void _syncAudio() {
+    if (_wav != null) _pcmOffset = _offsetAt(_position);
   }
 
   void _feedAudio() {
     final wav = _wav;
-    if (!_playing || wav == null) return;
-    final bytesPerSample = wav.channels * wav.sampleWidth;
-    if (bytesPerSample <= 0) return;
-    final chunkSamples = (wav.sampleRate * 0.04).round().clamp(
-      1,
-      wav.sampleRate,
-    );
-    final chunkBytes = chunkSamples * bytesPerSample;
-    if (_pcmOffset >= wav.pcm.length) return;
-    final end = (_pcmOffset + chunkBytes).clamp(0, wav.pcm.length);
+    if (!_playing || _muted || wav == null || wav.channels <= 0) return;
+    final end = _offsetAt(_position + 0.08);
+    if (end <= _pcmOffset) return;
     var slice = wav.pcm.sublist(_pcmOffset, end);
     _pcmOffset = end;
     if (wav.channels > 1) {
@@ -255,48 +371,96 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final duration = _duration;
+    final ready = !_busy && duration > 0;
     final info = _info;
-    return Scaffold(
-      appBar: AppBar(
-        flexibleSpace: const WoodBar(),
-        title: Text('Play ${widget.folder}'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+    final audioOnly = info != null && !_hasVideo && _wav != null;
+    final ratio = audioOnly
+        ? 3.0
+        : info != null && info.width > 0 && info.height > 0
+        ? (info.width / info.height).clamp(4 / 3, 16 / 9)
+        : 4 / 3;
+    return PixelPanel(
+      title: widget.title,
+      accent: Pixel.gold,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           AspectRatio(
-            aspectRatio: 4 / 3,
-            child: ColoredBox(color: Colors.black, child: _picture()),
+            aspectRatio: ratio,
+            child: ColoredBox(color: Pixel.ink, child: _picture(audioOnly)),
           ),
-          const SizedBox(height: 16),
-          if (_error != null) Text(_error!, textAlign: TextAlign.center),
-          if (info != null) ...[
-            Text(
-              info.hasAudio
-                  ? 'Camera frames with mic audio'
-                  : 'Camera frames only; this folder has no mic audio',
-              textAlign: TextAlign.center,
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: _scrubbing ? 10 : 6,
+              activeTrackColor: Pixel.red,
+              inactiveTrackColor: Pixel.ink,
+              thumbColor: Pixel.red,
             ),
-            const SizedBox(height: 8),
-            Text(
-              'Frame ${_index + 1} of ${info.frameCount}',
-              textAlign: TextAlign.center,
+            child: Slider(
+              key: const Key('scrub-bar'),
+              value: duration > 0 ? _position.clamp(0.0, duration) : 0,
+              max: duration > 0 ? duration : 1,
+              semanticFormatterCallback: (value) => formatClock(value),
+              onChangeStart: ready ? _startScrub : null,
+              onChanged: ready ? _seek : null,
+              onChangeEnd: ready ? _endScrub : null,
             ),
-          ],
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: _busy || info == null || (!info.hasVideo && _wav == null)
-                ? null
-                : _toggle,
-            icon: PixelIcon(_playing ? Icons.pause : Icons.play_arrow),
-            label: Text(_playing ? 'Pause' : 'Play'),
+          ),
+          Row(
+            children: [
+              Tooltip(
+                message: _playing ? 'Pause' : 'Play',
+                child: FilledButton.icon(
+                  key: const Key('play-pause'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _playing ? Pixel.orange : Pixel.green,
+                    foregroundColor: Pixel.ink,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  onPressed: ready ? _toggle : null,
+                  icon: PixelIcon(_playing ? Icons.pause : Icons.play_arrow),
+                  label: Text(_playing ? 'Pause' : 'Play'),
+                ),
+              ),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(
+                      '${formatClock(_position)} / ${formatClock(duration)}',
+                      key: const Key('playback-time'),
+                      style: const TextStyle(
+                        fontFamily: pixelFont,
+                        fontSize: 18,
+                        color: Pixel.cream,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const Key('mute'),
+                tooltip: _muted ? 'Unmute' : 'Mute',
+                onPressed: _wav == null ? null : _toggleMute,
+                icon: PixelIcon(
+                  _muted || _wav == null ? Icons.volume_off : Icons.volume_up,
+                  color: _wav == null
+                      ? Pixel.border
+                      : _muted
+                      ? Pixel.red
+                      : Pixel.teal,
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _picture() {
+  Widget _picture(bool audioOnly) {
     final frame = _frame;
     if (frame != null) {
       return Image.memory(
@@ -307,16 +471,21 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
       );
     }
+    if (audioOnly) {
+      return const Center(
+        child: PixelIcon(Icons.music_note, size: 48, color: Pixel.teal),
+      );
+    }
     final message = _busy
         ? 'Loading recording...'
-        : (_error ?? 'This folder has no camera frames to play.');
+        : (_error ?? 'This recording has no video or audio to play.');
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(16),
         child: Text(
           message,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.white),
+          style: const TextStyle(color: Pixel.cream),
         ),
       ),
     );

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import struct
+import subprocess
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -20,16 +23,34 @@ from live_view.speaker_mix import (
 )
 
 META_NAME = "recording.json"
-STILL_NAME = "still.jpg"
-CAMERA_NAME = "camera.avi"
-MIC_NAME = "mic.wav"
-LOGS_NAME = "logs.jsonl"
-SPEAKER_NAME = "speaker.wav"
-SPEAKER_CUES_NAME = "speaker.jsonl"
-SCREEN_NAME = "screen.avi"
-SCREEN_STILL_NAME = "screen.jpg"
+STILL_NAME = "main_camera_still.jpg"
+CAMERA_NAME = "main_camera.avi"
+MIC_NAME = "microphone.wav"
+LOGS_NAME = "machine_logs.jsonl"
+SPEAKER_NAME = "speaker_audio.wav"
+SPEAKER_CUES_NAME = "speaker_cues.jsonl"
+SCREEN_NAME = "game_display.avi"
+SCREEN_STILL_NAME = "game_display_still.jpg"
+COMBINED_NAME = "combined.mp4"
 GAPS = ("speaker", "screen")
 COUNTER_NAME = ".counter"
+
+#: Each track's file name, followed by the names older recordings used.
+FILE_NAMES = {
+    "camera": (CAMERA_NAME, "camera.avi"),
+    "still": (STILL_NAME, "still.jpg"),
+    "mic": (MIC_NAME, "mic.wav"),
+    "logs": (LOGS_NAME, "logs.jsonl"),
+    "speaker": (SPEAKER_NAME, "speaker.wav"),
+    "speaker_cues": (SPEAKER_CUES_NAME, "speaker.jsonl"),
+    "screen": (SCREEN_NAME, "screen.avi"),
+    "screen_still": (SCREEN_STILL_NAME, "screen.jpg"),
+    "combined": (COMBINED_NAME,),
+}
+DECODED_VIDEO = (".mp4", ".mov", ".m4v", ".mkv", ".webm")
+DECODED_AUDIO_RATE = 22050
+DECODE_TIMEOUT = 600
+_CACHE_LIMIT = 4
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,79}$")
 _RESERVED = {
@@ -64,6 +85,36 @@ def safe_name(name: str) -> str:
     return text
 
 
+def track_file(directory: Path, meta: dict, source: str) -> Optional[str]:
+    """The file holding [source], from the meta files map or its known names."""
+    mapped = meta.get("files") if isinstance(meta.get("files"), dict) else {}
+    candidates = [mapped.get(source), *FILE_NAMES.get(source, ())]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            name = safe_name(str(candidate))
+        except RecordingError:
+            continue
+        if (Path(directory) / name).is_file():
+            return name
+    return None
+
+
+def extra_camera_key(camera_id: str, taken=()) -> str:
+    """A file stem for another camera view, such as usb_camera."""
+    slug = re.sub(r"[^a-z0-9]+", "_", str(camera_id or "").lower()).strip("_")[:40] or "extra"
+    if "camera" not in slug:
+        slug = f"{slug}_camera"
+    reserved = {name.split(".")[0] for names in FILE_NAMES.values() for name in names} | set(FILE_NAMES)
+    base = slug
+    number = 2
+    while slug in reserved or slug in taken:
+        slug = f"{base}_{number}"
+        number += 1
+    return slug
+
+
 def jpeg_size(data: bytes) -> tuple[int, int]:
     """Width and height from a JPEG SOF marker, or 640x480 if none is found."""
     if len(data) < 4 or data[:2] != b"\xff\xd8":
@@ -93,7 +144,7 @@ def file_kind(name: str) -> str:
         return "meta"
     if lower.endswith((".jpg", ".jpeg", ".png")):
         return "still"
-    if lower.endswith((".avi", ".mjpeg", ".mp4", ".mov")):
+    if lower.endswith((".avi", ".mjpeg", *DECODED_VIDEO)):
         return "video"
     if lower.endswith((".wav", ".pcm", ".mp3", ".ogg")):
         return "audio"
@@ -127,8 +178,20 @@ def avi_frame_index(path: Path) -> list[tuple[int, int]]:
     return frames
 
 
-def read_avi_frame(path: Path, index: int) -> bytes:
-    frames = avi_frame_index(path)
+def avi_fps(path: Path) -> float:
+    """Frames per second from an AVI header, or 0.0."""
+    with Path(path).open("rb") as handle:
+        head = handle.read(256)
+    avih = head.find(b"avih")
+    if avih < 0 or len(head) < avih + 12:
+        return 0.0
+    microsec = struct.unpack("<I", head[avih + 8 : avih + 12])[0]
+    return round(1_000_000 / microsec, 3) if microsec else 0.0
+
+
+def read_avi_frame(path: Path, index: int, frames: Optional[list[tuple[int, int]]] = None) -> bytes:
+    if frames is None:
+        frames = avi_frame_index(path)
     if index < 0 or index >= len(frames):
         raise RecordingError("frame not found", 404)
     offset, size = frames[index]
@@ -344,6 +407,128 @@ class WavWriter:
         self._handle.write(struct.pack("<I", self._data_bytes))
 
 
+def _signature(path: Path) -> tuple:
+    stat = Path(path).stat()
+    return (str(Path(path).resolve()), stat.st_size, stat.st_mtime_ns)
+
+
+class MediaCache:
+    """AVI frame indexes and ffmpeg-decoded videos, kept per file version."""
+
+    def __init__(self, limit: int = _CACHE_LIMIT):
+        self.limit = limit
+        self._lock = threading.Lock()
+        self._indexes: dict[tuple, list[tuple[int, int]]] = {}
+        self._decoded: dict[tuple, dict] = {}
+        self._decoding: dict[tuple, threading.Lock] = {}
+        self._root: Optional[Path] = None
+
+    def index(self, path: Path) -> list[tuple[int, int]]:
+        key = _signature(path)
+        with self._lock:
+            known = self._indexes.pop(key, None)
+            if known is not None:
+                self._indexes[key] = known
+                return known
+        frames = avi_frame_index(path)
+        with self._lock:
+            self._indexes[key] = frames
+            while len(self._indexes) > self.limit * 4:
+                self._indexes.pop(next(iter(self._indexes)))
+        return frames
+
+    def decode(self, path: Path, fps: float) -> dict:
+        key = _signature(path)
+        with self._lock:
+            known = self._decoded.pop(key, None)
+            if known is not None:
+                self._decoded[key] = known
+                return known
+            gate = self._decoding.setdefault(key, threading.Lock())
+            if self._root is None:
+                self._root = Path(tempfile.mkdtemp(prefix="crowfeed-playback-"))
+            root = self._root
+        with gate:
+            with self._lock:
+                known = self._decoded.get(key)
+            if known is not None:
+                return known
+            try:
+                folder = Path(tempfile.mkdtemp(dir=root))
+            except OSError as exc:
+                raise RecordingError("machine is stopping", 503) from exc
+            try:
+                entry = self._run(path, folder, fps)
+            except BaseException:
+                shutil.rmtree(folder, ignore_errors=True)
+                with self._lock:
+                    self._decoding.pop(key, None)
+                raise
+            with self._lock:
+                self._decoding.pop(key, None)
+                if self._root != root:
+                    shutil.rmtree(folder, ignore_errors=True)
+                    raise RecordingError("machine is stopping", 503)
+                self._decoded[key] = entry
+                while len(self._decoded) > self.limit:
+                    old = self._decoded.pop(next(iter(self._decoded)))
+                    shutil.rmtree(old["folder"], ignore_errors=True)
+            return entry
+
+    def _run(self, path: Path, folder: Path, fps: float) -> dict:
+        ffmpeg = os.environ.get("CROWFEED_FFMPEG") or shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RecordingError("Install ffmpeg on the machine to play this video.", 503)
+        video = folder / "frames.avi"
+        audio = folder / "audio.wav"
+        base = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(path)]
+        scale = f"fps={fps:g},scale='min(960,iw)':-2"
+        if not self._ffmpeg(base + ["-map", "0:v:0", "-vf", scale, "-c:v", "mjpeg", "-q:v", "5", "-f", "avi", str(video)]):
+            raise RecordingError("ffmpeg could not read this video", 422)
+        has_audio = self._ffmpeg(
+            base + ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", str(DECODED_AUDIO_RATE), "-c:a", "pcm_s16le", "-f", "wav", str(audio)]
+        )
+        return {"folder": folder, "video": video, "audio": audio if has_audio else None, "fps": fps}
+
+    @staticmethod
+    def _ffmpeg(command: list[str]) -> bool:
+        try:
+            done = subprocess.run(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=DECODE_TIMEOUT,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return done.returncode == 0
+
+    def close(self) -> None:
+        with self._lock:
+            self._indexes.clear()
+            self._decoded.clear()
+            root, self._root = self._root, None
+        if root is not None:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+class _ExtraCamera:
+    def __init__(self, camera_id: str, key: str, name: str, fps: float):
+        self.camera_id = camera_id
+        self.key = key
+        self.name = name
+        self.fps = fps
+        self.avi: Optional[MjpegAviWriter] = None
+        self.still = b""
+        self.start = 0.0
+
+    @property
+    def video_name(self) -> str:
+        return f"{self.key}.avi"
+
+    @property
+    def still_name(self) -> str:
+        return f"{self.key}_still.jpg"
+
+
 class Recorder:
     """One recording at a time, stored as a folder under recordings_dir."""
 
@@ -389,6 +574,19 @@ class Recorder:
         self.capture_screen = False
         self.screen_width = 1024
         self.screen_height = 600
+        self._extra_sources: dict[str, tuple[str, str, float]] = {}
+        self._extras: dict[str, _ExtraCamera] = {}
+        self._media = MediaCache()
+
+    def add_camera(self, camera_id: str, name: str = "", fps: float = 0.0) -> str:
+        """Record another camera view to its own AVI and still."""
+        with self._lock:
+            known = self._extra_sources.get(camera_id)
+            if known is not None:
+                return known[0]
+            key = extra_camera_key(camera_id, {item[0] for item in self._extra_sources.values()})
+            self._extra_sources[camera_id] = (key, name or camera_id, float(fps or self.fps))
+            return key
 
     def recording(self) -> bool:
         with self._lock:
@@ -420,6 +618,9 @@ class Recorder:
             self._speaker_cues = []
             self._avi = None
             self._screen_avi = None
+            self._extras = {
+                camera_id: _ExtraCamera(camera_id, *source) for camera_id, source in self._extra_sources.items()
+            }
             self._wav = WavWriter(folder / MIC_NAME, self.sample_rate, self.channels, self.sample_width)
             self._active = True
             meta = self._meta_dict(created, created, recording=True, folder=folder)
@@ -434,13 +635,7 @@ class Recorder:
             created = self._created
             self._finish_locked()
             updated = utc_now()
-            self._snapshot_logs(folder)
-            if self._still:
-                (folder / STILL_NAME).write_bytes(self._still)
-            if self._screen_still:
-                (folder / SCREEN_STILL_NAME).write_bytes(self._screen_still)
-            meta = self._meta_dict(created, updated, recording=False, folder=folder)
-            self._write_meta(folder, meta)
+            self._save_locked(folder, created, updated)
             name = folder.name
             self._folder = None
             self._created = ""
@@ -452,15 +647,21 @@ class Recorder:
                 folder = self._folder
                 created = self._created
                 self._finish_locked()
-                updated = utc_now()
-                self._snapshot_logs(folder)
-                if self._still:
-                    (folder / STILL_NAME).write_bytes(self._still)
-                if self._screen_still:
-                    (folder / SCREEN_STILL_NAME).write_bytes(self._screen_still)
-                self._write_meta(folder, self._meta_dict(created, updated, recording=False, folder=folder))
+                self._save_locked(folder, created, utc_now())
                 self._folder = None
                 self._created = ""
+        self._media.close()
+
+    def _save_locked(self, folder: Path, created: str, updated: str) -> None:
+        self._snapshot_logs(folder)
+        if self._still:
+            (folder / STILL_NAME).write_bytes(self._still)
+        if self._screen_still:
+            (folder / SCREEN_STILL_NAME).write_bytes(self._screen_still)
+        for extra in self._extras.values():
+            if extra.still:
+                (folder / extra.still_name).write_bytes(extra.still)
+        self._write_meta(folder, self._meta_dict(created, updated, recording=False, folder=folder))
 
     def add_frame(self, jpeg: bytes, timestamp: float) -> None:
         if not jpeg:
@@ -478,6 +679,22 @@ class Recorder:
             self._frame_count += 1
             if not self._still or self._frame_count == 1:
                 self._still = jpeg
+
+    def add_camera_frame(self, camera_id: str, jpeg: bytes, timestamp: float) -> None:
+        if not jpeg:
+            return
+        with self._lock:
+            if not self._active or self._folder is None:
+                return
+            extra = self._extras.get(camera_id)
+            if extra is None:
+                return
+            if extra.avi is None:
+                width, height = jpeg_size(jpeg)
+                extra.avi = MjpegAviWriter(self._folder / extra.video_name, width, height, extra.fps)
+                extra.start = float(timestamp or time.time())
+                extra.still = jpeg
+            extra.avi.write(jpeg)
 
     def add_audio(self, pcm: bytes, timestamp: float) -> None:
         if not pcm:
@@ -562,11 +779,16 @@ class Recorder:
                 raise RecordingError("file not found", 404)
             if dest.exists():
                 raise RecordingError("name already used", 409)
-            src.rename(dest)
             meta = self._read_meta(directory)
+            files = dict(meta.get("files") or {})
+            for source in FILE_NAMES:
+                if source not in files and track_file(directory, meta, source) == src_name:
+                    files[source] = src_name
+            if "main_still" not in meta and track_file(directory, meta, "still") == src_name:
+                meta["main_still"] = src_name
+            src.rename(dest)
             if meta.get("main_still") == src_name:
                 meta["main_still"] = dest_name
-            files = dict(meta.get("files") or {})
             for key, value in list(files.items()):
                 if value == src_name:
                     files[key] = dest_name
@@ -594,41 +816,129 @@ class Recorder:
                     return path
             if kind != "video":
                 raise RecordingError("no preview", 404)
-            screen_name = str((meta.get("files") or {}).get("screen") or SCREEN_NAME)
-            if target in {screen_name, SCREEN_NAME}:
-                screen_still = directory / SCREEN_STILL_NAME
-                if screen_still.is_file():
-                    return screen_still
-        still_name = str(meta.get("main_still") or STILL_NAME)
+            still = None
+            if target == track_file(directory, meta, "screen"):
+                still = track_file(directory, meta, "screen_still")
+            elif target != track_file(directory, meta, "camera"):
+                mapped = meta.get("files") or {}
+                for key, value in mapped.items():
+                    if value == target and key != "camera":
+                        still = mapped.get(f"{key}_still")
+                        break
+                if still is None and target.lower().endswith(".avi"):
+                    still = f"{target[:-4]}_still.jpg"
+            if still:
+                try:
+                    path = directory / safe_name(str(still))
+                    if path.is_file():
+                        return path
+                except RecordingError:
+                    pass
         try:
-            still_name = safe_name(still_name)
+            path = directory / safe_name(str(meta.get("main_still") or STILL_NAME))
+            if path.is_file():
+                return path
         except RecordingError:
-            still_name = STILL_NAME
-        path = directory / still_name
-        if path.is_file():
-            return path
-        fallback = directory / STILL_NAME
-        if fallback.is_file():
-            return fallback
+            pass
+        fallback = track_file(directory, meta, "still")
+        if fallback:
+            return directory / fallback
         raise RecordingError("preview not found", 404)
 
-    def playback_info(self, folder: str) -> dict:
+    def _playback_media(self, folder: str, filename: Optional[str] = None) -> dict:
+        """The video and audio files behind one playback request."""
         directory = self._ready_folder(folder)
         meta = self._read_meta(directory)
         sources = self._source_files(directory, meta)
-        camera = sources.get("camera")
-        mic = sources.get("mic")
-        logs = sources.get("logs")
         fps = float(meta.get("fps") or self.fps or 8.0)
+        media = {
+            "directory": directory,
+            "meta": meta,
+            "logs": sources.get("logs"),
+            "camera": sources.get("camera"),
+            "mic": sources.get("mic"),
+            "fps": fps,
+            "video": None,
+            "audio": None,
+            "decoded": False,
+            "video_start": float(meta.get("video_start") or 0.0),
+            "audio_start": float(meta.get("audio_start") or 0.0),
+        }
+        if media["camera"]:
+            media["video"] = directory / media["camera"]
+        if media["mic"]:
+            media["audio"] = directory / media["mic"]
+        if not filename:
+            return media
+
+        name = safe_name(filename)
+        path = directory / name
+        if not path.is_file():
+            raise RecordingError("file not found", 404)
+        lower = name.lower()
+        kind = file_kind(name)
+        if kind == "audio":
+            if not lower.endswith(".wav"):
+                raise RecordingError("only WAV audio can be played", 400)
+            media.update(camera=None, video=None, mic=name, audio=path, video_start=0.0, audio_start=0.0)
+            return media
+        if kind != "video":
+            raise RecordingError("this file cannot be played", 400)
+
+        media["camera"] = name
+        if lower.endswith(DECODED_VIDEO) or not self._is_mjpeg(path):
+            entry = self._media.decode(path, max(fps, 1.0))
+            media.update(
+                video=entry["video"],
+                audio=entry["audio"],
+                mic=name if entry["audio"] else None,
+                fps=entry["fps"],
+                decoded=True,
+                video_start=0.0,
+                audio_start=0.0,
+            )
+            return media
+
+        media["video"] = path
+        if name != sources.get("camera"):
+            media["fps"] = avi_fps(path) or fps
+            if name == track_file(directory, meta, "screen"):
+                media["video_start"] = float(meta.get("screen_start") or 0.0)
+                speaker = track_file(directory, meta, "speaker")
+                if speaker and speaker.lower().endswith(".wav"):
+                    media.update(mic=speaker, audio=directory / speaker,
+                                 audio_start=float(meta.get("speaker_start") or 0.0))
+            else:
+                mapped = meta.get("files") or {}
+                for extra in meta.get("extra_cameras") or []:
+                    if isinstance(extra, dict) and mapped.get(extra.get("key")) == name:
+                        media["fps"] = float(extra.get("fps") or media["fps"])
+                        media["video_start"] = float(extra.get("start") or 0.0)
+        return media
+
+    def _is_mjpeg(self, path: Path) -> bool:
+        frames = self._media.index(path)
+        if not frames:
+            return path.name.lower().endswith(".avi")
+        try:
+            read_avi_frame(path, 0, frames)
+        except RecordingError:
+            return False
+        return True
+
+    def playback_info(self, folder: str, filename: Optional[str] = None) -> dict:
+        media = self._playback_media(folder, filename)
+        meta = media["meta"]
+        fps = media["fps"]
         frame_count = 0
         width = int(meta.get("width") or self.width)
         height = int(meta.get("height") or self.height)
-        if camera is not None:
-            frames = avi_frame_index(directory / camera)
+        video = media["video"]
+        if video is not None:
+            frames = self._media.index(video)
             frame_count = len(frames)
             if frames:
-                jpeg = read_avi_frame(directory / camera, 0)
-                width, height = jpeg_size(jpeg)
+                width, height = jpeg_size(read_avi_frame(video, 0, frames))
         audio = {
             "sample_rate": int(meta.get("sample_rate") or self.sample_rate),
             "channels": int(meta.get("channels") or self.channels),
@@ -636,46 +946,57 @@ class Recorder:
             "duration": 0.0,
             "pcm_bytes": 0,
         }
-        if mic is not None:
+        mic = media["mic"]
+        if media["audio"] is not None:
             try:
-                wav = read_wav(directory / mic)
-                audio.update(
-                    {
-                        "sample_rate": wav["sample_rate"],
-                        "channels": wav["channels"],
-                        "sample_width": wav["sample_width"],
-                        "duration": wav["duration"],
-                        "pcm_bytes": wav["pcm_bytes"],
-                    }
-                )
+                wav = read_wav(media["audio"])
+                for key in audio:
+                    audio[key] = wav[key]
             except RecordingError:
+                if filename and video is None:
+                    raise
                 mic = None
         video_duration = (frame_count / fps) if fps else 0.0
         return {
             "ok": True,
-            "folder": directory.name,
+            "folder": media["directory"].name,
+            "file": safe_name(filename) if filename else None,
             "fps": fps,
             "frame_count": frame_count,
             "width": width,
             "height": height,
             "duration": max(video_duration, float(audio.get("duration") or 0.0)),
-            "video_start": float(meta.get("video_start") or 0.0),
-            "audio_start": float(meta.get("audio_start") or 0.0),
-            "camera": camera,
+            "video_start": media["video_start"],
+            "audio_start": media["audio_start"],
+            "camera": media["camera"],
             "mic": mic,
-            "logs": logs,
-            "has_video": camera is not None and frame_count > 0,
+            "logs": media["logs"],
+            "decoded": media["decoded"],
+            "has_video": video is not None and frame_count > 0,
             "has_audio": mic is not None and int(audio.get("pcm_bytes") or 0) > 0,
             **audio,
         }
 
-    def playback_frame(self, folder: str, index: int) -> bytes:
-        directory = self._ready_folder(folder)
-        meta = self._read_meta(directory)
-        camera = self._source_files(directory, meta).get("camera")
-        if camera is None:
+    def playback_frame(self, folder: str, index: int, filename: Optional[str] = None) -> bytes:
+        video = self.playback_video_path(folder, filename)
+        return read_avi_frame(video, int(index), self._media.index(video))
+
+    def playback_video_path(self, folder: str, filename: Optional[str] = None) -> Path:
+        """The MJPEG AVI holding the frames of a playback request."""
+        video = self._playback_media(folder, filename)["video"]
+        if video is None:
             raise RecordingError("camera recording not found", 404)
-        return read_avi_frame(directory / camera, int(index))
+        return video
+
+    def playback_audio_path(self, folder: str, filename: Optional[str] = None) -> Path:
+        audio = self._playback_media(folder, filename)["audio"]
+        if audio is None:
+            raise RecordingError("mic recording not found", 404)
+        try:
+            read_wav(audio)
+        except RecordingError as exc:
+            raise RecordingError("mic recording not found", 404) from exc
+        return audio
 
     def _ready_folder(self, folder: str) -> Path:
         directory = self._folder_path(folder)
@@ -685,24 +1006,28 @@ class Recorder:
         return directory
 
     def _source_files(self, directory: Path, meta: dict) -> dict:
-        mapped = dict(meta.get("files") or {})
+        mapped = meta.get("files") if isinstance(meta.get("files"), dict) else {}
         found = {}
-        defaults = {"camera": CAMERA_NAME, "mic": MIC_NAME, "logs": LOGS_NAME}
         kinds = {"camera": "video", "mic": "audio", "logs": "logs"}
-        for source, default in defaults.items():
-            candidate = mapped.get(source) or default
-            try:
-                candidate = safe_name(str(candidate))
-            except RecordingError:
-                candidate = default
-            path = directory / candidate
-            if path.is_file():
-                found[source] = candidate
+        for source, kind in kinds.items():
+            name = track_file(directory, meta, source)
+            if name:
+                found[source] = name
                 continue
+            others = {value for key, value in mapped.items() if key != source}
+            for key, names in FILE_NAMES.items():
+                if key != source:
+                    others.update(names)
             for child in sorted(directory.iterdir(), key=lambda item: item.name.lower()):
-                if child.is_file() and file_kind(child.name) == kinds[source]:
-                    found[source] = child.name
-                    break
+                lower = child.name.lower()
+                if not child.is_file() or lower.startswith(".") or child.name in others:
+                    continue
+                if file_kind(child.name) != kind:
+                    continue
+                if source == "camera" and (not lower.endswith(".avi") or lower.endswith("_camera.avi")):
+                    continue
+                found[source] = child.name
+                break
         return found
 
     def _finish_locked(self) -> None:
@@ -724,6 +1049,10 @@ class Recorder:
             MjpegAviWriter(folder / CAMERA_NAME, self.width, self.height, self.fps).close()
         if wav is not None:
             wav.close()
+        for extra in self._extras.values():
+            if extra.avi is not None:
+                extra.avi.close()
+                extra.avi = None
         if self.capture_screen and folder is not None:
             if screen_avi is not None:
                 screen_avi.close()
@@ -785,16 +1114,12 @@ class Recorder:
         for child in sorted(path.iterdir(), key=lambda item: item.name.lower()):
             if child.is_file() and not child.name.startswith("."):
                 files.append({"name": child.name, "kind": file_kind(child.name), "size": child.stat().st_size})
-        mapped = meta.get("files") or {}
-        names = {item["name"] for item in files}
         sources = [
-            source
-            for source, default in (("camera", CAMERA_NAME), ("screen", SCREEN_NAME), ("mic", MIC_NAME), ("speaker", SPEAKER_NAME))
-            if (mapped.get(source) or default) in names
+            source for source in ("camera", "screen", "mic", "speaker") if track_file(path, meta, source)
         ]
         created = meta.get("created") or datetime.fromtimestamp(path.stat().st_ctime, timezone.utc).isoformat()
         updated = meta.get("updated") or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
-        still = meta.get("main_still") or STILL_NAME
+        still = meta.get("main_still") or track_file(path, meta, "still") or STILL_NAME
         return {
             "name": path.name,
             "created": created,
@@ -827,11 +1152,21 @@ class Recorder:
             files["screen"] = SCREEN_NAME
             if (folder / SCREEN_STILL_NAME).is_file():
                 files["screen_still"] = SCREEN_STILL_NAME
+        extras = []
+        for extra in self._extras.values():
+            if folder is None or not extra.still:
+                continue
+            files[extra.key] = extra.video_name
+            files[f"{extra.key}_still"] = extra.still_name
+            extras.append(
+                {"id": extra.camera_id, "key": extra.key, "name": extra.name, "fps": extra.fps, "start": extra.start}
+            )
         return {
             "created": created,
             "updated": updated,
             "main_still": STILL_NAME,
             "files": files,
+            "extra_cameras": extras,
             "video_start": self._video_start,
             "audio_start": self._audio_start,
             "speaker_start": self._speaker_start,
