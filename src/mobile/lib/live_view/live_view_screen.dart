@@ -421,7 +421,9 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
             AnimatedPositioned(
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOut,
-              left: _link.controlsHidden ? -80 : 12,
+              left: _link.controlsHidden
+                  ? -80
+                  : 12 + MediaQuery.paddingOf(context).left,
               bottom: 16,
               child: IgnorePointer(
                 ignoring: _link.controlsHidden,
@@ -447,7 +449,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                     _control(
                       tooltip: _recording ? 'Stop Recording' : 'Record',
                       icon: _recording ? Icons.stop : Icons.circle,
-                      color: Pixel.red,
+                      color: _recording ? Pixel.orange : Pixel.red,
                       onPressed: _recordBusy ? null : _toggleRecord,
                     ),
                   ],
