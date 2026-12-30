@@ -551,7 +551,7 @@ ThemeData pixelTheme() {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: Pixel.woodDark,
+      fillColor: Pixel.ink,
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       border: _field(Pixel.border),

@@ -70,6 +70,8 @@ void main() {
   ) async {
     await openApp(tester);
     expect(find.widgetWithText(AppBar, 'Live View'), findsOneWidget);
+    final bar = tester.getRect(find.byType(NavigationBar));
+    expect(bar.bottom, 640);
     expect(find.text('Machine IP Address'), findsOneWidget);
     expect(find.text('Connect'), findsOneWidget);
     expect(find.textContaining('dummy'), findsNothing);

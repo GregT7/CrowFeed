@@ -50,7 +50,12 @@ void main() {
       'TEST-KEY-NOT-REAL',
     );
     await tester.pump();
-    await tester.tap(find.text('Save'));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('save-settings')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('save-settings')));
     await tester.pumpAndSettle();
     expect(find.text('Settings saved.'), findsOneWidget);
 
@@ -116,7 +121,12 @@ void main() {
     final rolls = find.byKey(const Key('input-Roll Limit'));
     await tester.ensureVisible(rolls);
     await tester.enterText(rolls, '30');
-    await tester.tap(find.text('Save'));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('save-settings')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('save-settings')));
     await tester.pumpAndSettle();
     expect(find.text('Roll Limit must be from 1 to 20.'), findsOneWidget);
     expect(saved, isNull);
@@ -133,7 +143,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Main Camera').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save'));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('save-settings')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('save-settings')));
     await tester.pumpAndSettle();
 
     expect(saved?.winDiagonal, isTrue);
@@ -182,7 +197,12 @@ void main() {
     await tester.ensureVisible(spin);
     await tester.enterText(spin, '100');
     await tester.pump();
-    await tester.tap(find.text('Save'));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('save-settings')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('save-settings')));
     await tester.pumpAndSettle();
     expect(find.text('Spin Time (s) must be from 0 to 30.'), findsOne);
     expect(saved, isNull);
@@ -203,7 +223,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(mute);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save'));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('save-settings')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('save-settings')));
     await tester.pumpAndSettle();
 
     expect(saved?.machine, {

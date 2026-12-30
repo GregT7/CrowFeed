@@ -207,6 +207,7 @@ void main() {
 
     expect(find.text('Dispense'), findsWidgets);
     expect(find.text('Raspberry Pi'), findsOneWidget);
+    expect(find.byKey(const Key('pi-icon')), findsOneWidget);
     expect(find.text('Route: Home Wi-Fi'), findsOneWidget);
     expect(find.text('Temperature: 43.5 °C'), findsOneWidget);
     expect(find.text('Memory: 128 MB free'), findsOneWidget);

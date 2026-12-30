@@ -77,7 +77,7 @@ void main() {
 
   bool canSave(WidgetTester tester) =>
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
+          .widget<FilledButton>(find.byKey(const Key('save-settings')))
           .onPressed !=
       null;
 
@@ -151,6 +151,38 @@ void main() {
     await press(tester, find.byKey(const Key('input-spin_ms')));
     expect(popup, findsNothing);
     expect(canSave(tester), isFalse);
+  });
+
+  testWidgets('Save stays at the end of the Settings list', (tester) async {
+    await open(tester);
+    final viewport = tester.getRect(find.byType(SingleChildScrollView));
+    expect(
+      tester.getRect(find.byKey(const Key('save-settings'))).top,
+      greaterThan(viewport.bottom),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('save-settings')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byKey(const Key('save-settings'))).bottom,
+      lessThanOrEqualTo(viewport.bottom + 1),
+    );
+  });
+
+  testWidgets('fields use the ink fill', (tester) async {
+    await open(tester);
+    final theme = Theme.of(tester.element(find.byType(SettingsScreen)));
+    expect(theme.inputDecorationTheme.fillColor, Pixel.ink);
+    final field = tester.widget<TextField>(
+      find.byKey(const Key('input-Win Rate')),
+    );
+    expect(
+      field.decoration?.fillColor ?? theme.inputDecorationTheme.fillColor,
+      Pixel.ink,
+    );
   });
 
   testWidgets('Save is enabled only while something differs', (tester) async {

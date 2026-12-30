@@ -660,59 +660,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ..._machineSections(settings),
             _liveSection(),
             _networkSection(),
-          ],
-        ),
-      ),
-      bottomNavigationBar: Container(
-        decoration: const WoodDecoration(frame: Pixel.gold, width: 3),
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_error != null && settings != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            if (_status != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text(_status!),
-              ),
-            if (_restarting)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 6),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 3),
+            const SizedBox(height: 12),
+            Container(
+              key: const Key('save-bar'),
+              decoration: const WoodDecoration(frame: Pixel.gold, width: 3),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_error != null && settings != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        _error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
                     ),
-                    SizedBox(width: 10),
-                    Expanded(child: Text('Restarting the game...')),
-                  ],
-                ),
-              ),
-            if (_canRestart && !_loading)
-              _checkbox(
-                key: const Key('restart-after-save'),
-                help: SettingHelp.restart,
-                value: _restartAfterSave,
-                onChanged: (on) => setState(() => _restartAfterSave = on),
-              ),
-            FilledButton(
-              onPressed: canSave ? _save : null,
-              child: Text(
-                _restarting
-                    ? 'Restarting...'
-                    : _saving
-                    ? 'Saving...'
-                    : 'Save',
+                  if (_status != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(_status!),
+                    ),
+                  if (_restarting)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 3),
+                          ),
+                          SizedBox(width: 10),
+                          Expanded(child: Text('Restarting the game...')),
+                        ],
+                      ),
+                    ),
+                  if (_canRestart && !_loading)
+                    _checkbox(
+                      key: const Key('restart-after-save'),
+                      help: SettingHelp.restart,
+                      value: _restartAfterSave,
+                      onChanged: (on) => setState(() => _restartAfterSave = on),
+                    ),
+                  FilledButton(
+                    key: const Key('save-settings'),
+                    onPressed: canSave ? _save : null,
+                    child: Text(
+                      _restarting
+                          ? 'Restarting...'
+                          : _saving
+                          ? 'Saving...'
+                          : 'Save',
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

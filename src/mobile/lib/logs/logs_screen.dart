@@ -300,9 +300,20 @@ class _LogsScreenState extends State<LogsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Raspberry Pi',
-            style: TextStyle(color: Pixel.goldLight),
+          const Row(
+            children: [
+              PixelIcon(
+                Icons.memory,
+                key: Key('pi-icon'),
+                size: 20,
+                color: Pixel.goldLight,
+              ),
+              SizedBox(width: 8),
+              Text(
+                'Raspberry Pi',
+                style: TextStyle(color: Pixel.goldLight),
+              ),
+            ],
           ),
           const SizedBox(height: 4),
           Text(_address.isEmpty ? 'Machine Not Connected' : 'Address: $_address'),

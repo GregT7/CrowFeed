@@ -87,36 +87,41 @@ class _HomeShellState extends State<HomeShell> {
           decoration: const BoxDecoration(
             border: Border(top: BorderSide(color: Pixel.gold, width: 3)),
           ),
-          child: NavigationBar(
-            indicatorColor: _tabColors[_selected],
-            selectedIndex: _selected,
-            onDestinationSelected: (index) => setState(() => _selected = index),
-            destinations: const [
-              NavigationDestination(
-                icon: PixelIcon(Icons.videocam),
-                label: 'Live',
-              ),
-              NavigationDestination(
-                icon: PixelIcon(Icons.folder),
-                label: 'Recordings',
-              ),
-              NavigationDestination(
-                icon: PixelIcon(Icons.list_alt),
-                label: 'Logs',
-              ),
-              NavigationDestination(
-                icon: PixelIcon(Icons.calendar_month),
-                label: 'Days',
-              ),
-              NavigationDestination(
-                icon: PixelIcon(Icons.health_and_safety),
-                label: 'Health',
-              ),
-              NavigationDestination(
-                icon: PixelIcon(Icons.settings),
-                label: 'Settings',
-              ),
-            ],
+          child: MediaQuery.removePadding(
+            context: context,
+            removeBottom: true,
+            child: NavigationBar(
+              indicatorColor: _tabColors[_selected],
+              selectedIndex: _selected,
+              onDestinationSelected: (index) =>
+                  setState(() => _selected = index),
+              destinations: const [
+                NavigationDestination(
+                  icon: PixelIcon(Icons.videocam),
+                  label: 'Live',
+                ),
+                NavigationDestination(
+                  icon: PixelIcon(Icons.folder),
+                  label: 'Recordings',
+                ),
+                NavigationDestination(
+                  icon: PixelIcon(Icons.list_alt),
+                  label: 'Logs',
+                ),
+                NavigationDestination(
+                  icon: PixelIcon(Icons.calendar_month),
+                  label: 'Days',
+                ),
+                NavigationDestination(
+                  icon: PixelIcon(Icons.health_and_safety),
+                  label: 'Health',
+                ),
+                NavigationDestination(
+                  icon: PixelIcon(Icons.settings),
+                  label: 'Settings',
+                ),
+              ],
+            ),
           ),
         ),
       ),
