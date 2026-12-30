@@ -12,6 +12,7 @@ import '../recordings/recordings_screen.dart';
 import '../settings/machine_settings.dart';
 import '../theme.dart';
 import 'cameras.dart';
+import 'jpeg_decode.dart';
 import 'live_session.dart';
 import 'machine_address.dart';
 import 'sound_player.dart';
@@ -235,6 +236,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       machine,
       cameraId: _link.viewId,
       onFrame: _showFrame,
+      decodeFrame: decodeJpegOffUi,
       onSound: (pcm, rate) {
         if (!_link.muted) _sound.play(pcm, rate);
       },
@@ -260,7 +262,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   }
 
   void _showFrame(Uint8List jpeg) {
-    // Flutter would otherwise keep every past picture in its image cache.
+    // The session already decoded this picture and dropped older ones.
     final old = _frame;
     if (old != null) MemoryImage(old).evict();
     setState(() {
@@ -712,6 +714,7 @@ class _PreviewState extends State<_Preview> {
     _session = LiveSession(
       widget.machine,
       cameraId: widget.view.id,
+      decodeFrame: decodeJpegOffUi,
       onFrame: (jpeg) {
         final old = _frame;
         if (old != null) MemoryImage(old).evict();

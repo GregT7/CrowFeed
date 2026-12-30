@@ -344,7 +344,7 @@ def create_app(
         sample_rate=hub.sample_rate,
         channels=hub.channels,
         sample_width=hub.sample_width,
-        fps=float(getattr(source, "fps", 8.0) or 8.0),
+        fps=float(getattr(source, "fps", 20.0) or 20.0),
         width=int(getattr(source, "width", 640) or 640),
         height=int(getattr(source, "height", 480) or 480),
     )
@@ -402,7 +402,7 @@ def create_app(
         while not capture_stop.is_set() and not hub.stopped():
             started = time.time()
             # Live viewers get a smoother stream; recordings keep their own rate.
-            interval = min(record_every, 1.0 / 20.0) if hub.display_watched() else record_every
+            interval = min(record_every, 1.0 / 24.0) if hub.display_watched() else record_every
             record = interval == record_every or started >= next_record
             if record:
                 next_record = max(next_record + record_every, started)
@@ -841,7 +841,7 @@ def create_app(
             info = recorder.playback_info(folder, filename)
         except RecordingError as exc:
             return _recording_error(exc)
-        fps = max(float(info.get("fps") or 8.0), 1.0)
+        fps = max(float(info.get("fps") or 20.0), 1.0)
         frame_count = int(info.get("frame_count") or 0)
 
         def generate():

@@ -72,11 +72,19 @@ class SlotWindow:
             surface = self.renderer.surface
             if surface is None:
                 return b""
+            try:
+                buffer = io.BytesIO()
+                pygame.image.save(surface, buffer, "frame.jpg")
+                data = buffer.getvalue()
+                if data.startswith(b"\xff\xd8"):
+                    return data
+            except Exception:
+                pass
             raw = pygame.image.tostring(surface, "RGB")
             size = surface.get_size()
         image = Image.frombytes("RGB", size, raw)
         buffer = io.BytesIO()
-        image.save(buffer, format="JPEG", quality=70)
+        image.save(buffer, format="JPEG", quality=60, optimize=False)
         return buffer.getvalue()
 
     def _show(self, render, *args) -> None:

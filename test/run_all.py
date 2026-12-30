@@ -37,6 +37,7 @@ TESTS = [
     "20_feed_now.py",
     "21_presets.py",
     "22_icon.py",
+    "23_realtime_video.py",
 ]
 
 

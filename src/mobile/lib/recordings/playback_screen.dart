@@ -54,7 +54,11 @@ class RecordingPlayer extends StatefulWidget {
 }
 
 class _RecordingPlayerState extends State<RecordingPlayer> {
-  static const _tick = Duration(milliseconds: 40);
+  Duration get _tick {
+    final fps = _fps;
+    final micros = (1000000 / fps).round().clamp(1000, 1000000);
+    return Duration(microseconds: micros);
+  }
 
   final _sound = SoundPlayer();
   PlaybackInfo? _info;
@@ -71,14 +75,12 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
   Timer? _hide;
   double _position = 0;
   int _index = -1;
-  int _wanted = -1;
-  bool _fetching = false;
   int _pcmOffset = 0;
   Timer? _timer;
 
   double get _fps {
-    final fps = _info?.fps ?? 8;
-    return fps <= 0 ? 8 : fps;
+    final fps = _info?.fps ?? 20;
+    return fps <= 0 ? 20 : fps;
   }
 
   bool get _hasVideo {
@@ -168,25 +170,30 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
         if (camera != null) {
           try {
             frames = parseAviFrames(
-              info.decoded
-                  ? await saved(
-                      'decoded-video',
-                      camera,
-                      () => client.playbackFrames(widget.folder, file: file),
-                    )
-                  : await saved(
-                      'video',
-                      camera,
-                      () => client.fetchFile(widget.folder, camera),
-                    ),
+              await saved(
+                info.decoded ? 'decoded-video' : 'video',
+                camera,
+                () => client.playbackFrames(widget.folder, file: file),
+              ),
             );
           } on Exception {
             frames = const [];
           }
+          if (frames.isEmpty && !info.decoded) {
+            try {
+              frames = parseAviFrames(
+                await saved(
+                  'video-file',
+                  camera,
+                  () => client.fetchFile(widget.folder, camera),
+                ),
+              );
+            } on Exception {
+              frames = const [];
+            }
+          }
         }
-        first = frames.isNotEmpty
-            ? frames.first
-            : await client.playbackFrame(widget.folder, 0, file: file);
+        first = frames.isNotEmpty ? frames.first : null;
       }
       if (!mounted) return;
       setState(() {
@@ -278,7 +285,7 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
   void _advance() {
     if (!_playing || !mounted) return;
     final end = _duration;
-    final next = math.min(end, _position + _tick.inMilliseconds / 1000);
+    final next = math.min(end, _position + _tick.inMicroseconds / 1000000);
     _seek(next);
     if (next >= end) {
       pause();
@@ -293,9 +300,6 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
     final index = (_position * _fps).floor().clamp(0, _info!.frameCount - 1);
     if (index < _frames.length) {
       _show(index, _frames[index]);
-    } else if (index != _index) {
-      _wanted = index;
-      _fetchWanted();
     }
   }
 
@@ -307,28 +311,6 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
       _index = index;
       _frame = jpeg;
     });
-  }
-
-  /// Loads frames one at a time, skipping to the latest one asked for.
-  Future<void> _fetchWanted() async {
-    if (_fetching) return;
-    _fetching = true;
-    try {
-      while (mounted && _wanted >= 0 && _wanted != _index) {
-        final index = _wanted;
-        final jpeg = await widget.client.playbackFrame(
-          widget.folder,
-          index,
-          file: widget.file,
-        );
-        if (!mounted) return;
-        _show(index, jpeg);
-      }
-    } on Exception {
-      if (mounted) pause();
-    } finally {
-      _fetching = false;
-    }
   }
 
   void _startScrub(double _) {
@@ -512,6 +494,7 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
     if (frame != null) {
       return Image.memory(
         frame,
+        key: Key('playback-frame-$_index'),
         gaplessPlayback: true,
         fit: BoxFit.contain,
         semanticLabel: 'Recorded picture from the machine',

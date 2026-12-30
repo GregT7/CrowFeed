@@ -131,6 +131,56 @@ void main() {
       expect(lost.isCompleted, isFalse);
     });
 
+    test('keeps only the latest frame while one is decoding', () async {
+      final first = [0xff, 0xd8, 1, 0xff, 0xd9];
+      final middle = [0xff, 0xd8, 2, 0xff, 0xd9];
+      final last = [0xff, 0xd8, 3, 0xff, 0xd9];
+      final hold = Completer<void>();
+      var decoding = 0;
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        final isVideo = request.uri.path == '/video';
+        final body = isVideo
+            ? [...videoPart(first), ...videoPart(middle), ...videoPart(last)]
+            : audioPart([1, 2]);
+        final response = request.response
+          ..statusCode = 200
+          ..bufferOutput = false
+          ..headers.set('X-Sample-Rate', '8000');
+        response.add(body);
+        await response.flush();
+        await Future<void>.delayed(const Duration(seconds: 2));
+      });
+      frames = [];
+      sounds = [];
+      lost = Completer();
+      session = LiveSession(
+        Uri.parse('http://127.0.0.1:${server.port}'),
+        onFrame: frames.add,
+        onSound: (pcm, sampleRate) {
+          sounds.add(pcm);
+          rate = sampleRate;
+        },
+        onLost: lost.complete,
+        decodeFrame: (_) async {
+          decoding += 1;
+          if (decoding == 1) await hold.future;
+        },
+      )..start();
+      await until(() => decoding == 1);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      hold.complete();
+      await until(
+        () => frames.any((frame) => frame.length == last.length && frame[2] == 3),
+      );
+      expect(frames.first, first);
+      expect(
+        frames.any((frame) => frame.length == middle.length && frame[2] == 2),
+        isFalse,
+      );
+      expect(frames.last, last);
+    });
+
     test('asks for the chosen camera', () async {
       String? seen;
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

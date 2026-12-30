@@ -14,7 +14,7 @@ class PiCamera:
         self,
         width: int = 640,
         height: int = 480,
-        fps: float = 8.0,
+        fps: float = 20.0,
         config: Optional[dict] = None,
     ):
         cfg = config or {}

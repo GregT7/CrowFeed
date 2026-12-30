@@ -271,7 +271,7 @@ void main() {
       lessThan(tester.getTopLeft(find.byType(RecordingPlayer)).dy),
     );
     expect(find.byTooltip('Play'), findsOneWidget);
-    expect(client.files, 1);
+    expect(client.decoded, contains(null));
     expect(client.frames, 0);
     expect(find.byTooltip('Rename File'), findsNWidgets(3));
     expect(find.text('Export Files to Phone'), findsOneWidget);
@@ -514,14 +514,14 @@ void main() {
 
     await open('game_display.avi');
     expect(client.played.last, 'game_display.avi');
-    expect(client.fetched, contains('game_display.avi'));
+    expect(client.decoded, contains('game_display.avi'));
     expect(find.byKey(const Key('scrub-bar')), findsOneWidget);
     expect(find.byKey(const Key('mute')), findsOneWidget);
     await back();
 
     await open('combined.mp4');
     expect(client.played.last, 'combined.mp4');
-    expect(client.decoded, ['combined.mp4']);
+    expect(client.decoded, contains('combined.mp4'));
     expect(find.byKey(const Key('play-pause')), findsOneWidget);
     await back(system: true);
 
@@ -598,6 +598,41 @@ void main() {
     expect(wav.pcm.length, 4);
   });
 
+  testWidgets('playback advances frames on a timer that matches the fps', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final folder = _folder(
+      name: 'morning',
+      created: '2026-01-01T00:00:00+00:00',
+      updated: '2026-01-01T00:01:00+00:00',
+    );
+    final client = _FakeClient([folder])
+      ..frameCount = 8
+      ..fps = 10;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RecordingPlayer(
+            client: client,
+            folder: 'morning',
+            recording: folder,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('playback-frame-0')), findsOneWidget);
+    expect(client.frames, 0);
+    await tester.tap(find.byKey(const Key('player-picture')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(const Key('playback-frame-2')), findsOneWidget);
+    expect(client.frames, 0);
+  });
+
   testWidgets('asks for the live-view address when none is saved', (
     tester,
   ) async {
@@ -625,6 +660,7 @@ class _FakeClient extends RecordingsClient {
   int frames = 0;
 
   int frameCount = 1;
+  double fps = 8;
   final contents = <String, Uint8List>{};
   final fetched = <String>[];
   final played = <String?>[];
@@ -668,7 +704,7 @@ class _FakeClient extends RecordingsClient {
     final silentAvi = file?.toLowerCase().endsWith('.avi') ?? false;
     return PlaybackInfo(
       folder: folder,
-      fps: 8,
+      fps: fps,
       frameCount: audioOnly ? 0 : frameCount,
       duration: 0.1,
       sampleRate: 16000,

@@ -32,6 +32,7 @@ class LiveSession {
     this.onSound,
     required this.onLost,
     this.cameraId,
+    this.decodeFrame,
   });
 
   final Uri machine;
@@ -48,11 +49,48 @@ class LiveSession {
   /// Called once if the connection fails or drops, but not after [close].
   final void Function() onLost;
 
+  /// Decode one JPEG before [onFrame]. Tests can pass a slow stub.
+  final Future<void> Function(Uint8List jpeg)? decodeFrame;
+
   /// Both feeds send several times a second, so a longer silence is a lost link.
   static const _patience = Duration(seconds: 5);
 
   final _http = HttpClient()..connectionTimeout = _patience;
   bool _closed = false;
+  Uint8List? _pendingFrame;
+  bool _showing = false;
+
+  /// Keep reading, but show only the newest picture while one is decoding.
+  void _offerFrame(Uint8List jpeg) {
+    _pendingFrame = jpeg;
+    if (_showing) return;
+    _showing = true;
+    unawaited(_flushFrames());
+  }
+
+  Future<void> _flushFrames() async {
+    try {
+      while (!_closed && _pendingFrame != null) {
+        final jpeg = _pendingFrame!;
+        _pendingFrame = null;
+        final decode = decodeFrame;
+        if (decode != null) {
+          try {
+            await decode(jpeg);
+          } catch (_) {
+            // A bad picture still goes to the viewer, which can skip it.
+          }
+        }
+        if (!_closed) onFrame(jpeg);
+      }
+    } finally {
+      _showing = false;
+      if (!_closed && _pendingFrame != null) {
+        _showing = true;
+        unawaited(_flushFrames());
+      }
+    }
+  }
 
   void start() {
     _run(_readVideo);
@@ -102,7 +140,7 @@ class LiveSession {
         if (line.isEmpty && length != null) break;
       }
       final jpeg = await reader.take(length);
-      if (!_closed) onFrame(jpeg);
+      if (!_closed) _offerFrame(jpeg);
     }
   }
 
@@ -152,11 +190,22 @@ class ByteReader {
 
   /// The next line of text, without its line ending.
   Future<String> line() async {
-    final text = StringBuffer();
+    final bytes = BytesBuilder(copy: false);
     while (true) {
-      final char = String.fromCharCode((await take(1)).single);
-      if (char == '\n') return text.toString().trimRight();
-      text.write(char);
+      if (_used == _piece.length) {
+        if (!await _source.moveNext()) {
+          throw const HttpException('The machine ended the stream');
+        }
+        _piece = _source.current;
+        _used = 0;
+      }
+      while (_used < _piece.length) {
+        final byte = _piece[_used++];
+        if (byte == 10) {
+          return String.fromCharCodes(bytes.takeBytes()).trimRight();
+        }
+        bytes.addByte(byte);
+      }
     }
   }
 }

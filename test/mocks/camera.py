@@ -17,7 +17,7 @@ class MockCamera:
         self,
         width: int = 320,
         height: int = 240,
-        fps: float = 8.0,
+        fps: float = 20.0,
         config: Optional[dict] = None,
         camera_id: str = "csi",
         name: str = "CSI camera",
