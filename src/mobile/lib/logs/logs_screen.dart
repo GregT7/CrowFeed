@@ -38,6 +38,7 @@ class _LogsScreenState extends State<LogsScreen> {
   static const _eventTypes = <String>[
     '',
     'session_start',
+    'settings_save',
     'round_win',
     'round_lose',
     'dispense',

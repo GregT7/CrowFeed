@@ -33,6 +33,7 @@ TESTS = [
     "16_combine.py",
     "17_restart.py",
     "18_play_settings.py",
+    "19_settings_log.py",
 ]
 
 

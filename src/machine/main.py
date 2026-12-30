@@ -264,7 +264,11 @@ class CrowFeedApp:
             else:
                 self.controller.start_session()
             if self.log is not None:
-                extra = {"mock": self.mock, "rolls_left": self.controller.rolls_left}
+                extra = {
+                    "mock": self.mock,
+                    "rolls_left": self.controller.rolls_left,
+                    "settings": self._settings_snapshot(),
+                }
                 if resumed:
                     extra["resumed"] = True
                 self.log.write("session_start", extra=extra)
@@ -313,13 +317,22 @@ class CrowFeedApp:
         timer.daemon = True
         timer.start()
 
+    def _settings_snapshot(self) -> dict:
+        """Operator settings, including the live controller values."""
+        settings = operator_settings(self.config)
+        if self.controller is not None:
+            settings.update(self.controller.current_settings())
+        if self.hardware is not None:
+            settings["mute"] = bool(getattr(self.hardware.audio, "muted", settings["mute"]))
+        if "mode" in self.config:
+            settings["mode"] = self.config["mode"]
+        return settings
+
     def get_settings(self) -> dict:
         with self._lock:
             if self.controller is None:
                 return operator_settings(self.config)
-            settings = {**operator_settings(self.config), **self.controller.current_settings()}
-            settings["mute"] = bool(getattr(self.hardware.audio, "muted", settings["mute"]))
-            return settings
+            return self._settings_snapshot()
 
     def get_stock(self) -> Optional[dict]:
         with self._lock:
@@ -370,6 +383,10 @@ class CrowFeedApp:
             stored.update(applied)
             save_config(stored, self.config_path)
             self.config.update(applied)
+            if self.log is not None:
+                snapshot = self._settings_snapshot()
+                snapshot.update(applied)
+                self.log.write("settings_save", extra={"settings": snapshot})
             return applied
 
     def poll_inputs(self) -> None:
