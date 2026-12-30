@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crowfeed/cache.dart';
 import 'package:crowfeed/format.dart';
+import 'package:crowfeed/recordings/phone_export.dart';
 import 'package:crowfeed/recordings/recording_media.dart';
 import 'package:crowfeed/recordings/recordings_client.dart';
 import 'package:crowfeed/recordings/recordings_screen.dart';
@@ -254,8 +256,9 @@ void main() {
     expect(find.byIcon(Icons.list_alt), findsOneWidget);
     expect(find.text('Play Recording'), findsOneWidget);
     expect(find.byTooltip('Rename File'), findsNWidgets(3));
-    await tester.scrollUntilVisible(find.text('Export Combined File'), 200);
-    expect(find.text('Export Combined File'), findsOneWidget);
+    expect(find.text('Export Files to Phone'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Save Video to Photos'), 200);
+    expect(find.text('Save Video to Photos'), findsOneWidget);
 
     await tester.scrollUntilVisible(find.text('Play Recording'), -200);
     await tester.tap(find.text('Play Recording'));
@@ -273,6 +276,66 @@ void main() {
     expect(find.text('morning'), findsOneWidget);
     expect(client.lists, 1);
     expect(client.previews, 2);
+  });
+
+  testWidgets('exports files to the phone and saves a combined video', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final client = _FakeClient([
+      _folder(
+        name: 'morning',
+        created: '2026-01-01T00:00:00+00:00',
+        updated: '2026-01-01T00:01:00+00:00',
+      ),
+    ]);
+    final phone = _FakePhone();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RecordingsScreen(
+          client: client,
+          phone: phone,
+          pollEvery: Duration.zero,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('morning'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Export Files to Phone'));
+    await tester.pumpAndSettle();
+    expect(client.downloaded, ['camera.avi', 'mic.wav', 'logs.jsonl']);
+    expect(phone.shared, 3);
+
+    client.downloaded.clear();
+    await tester.tap(find.byTooltip('Export File to Phone').first);
+    await tester.pumpAndSettle();
+    expect(client.downloaded, ['camera.avi']);
+
+    final mic = find.byKey(const Key('source-mic'));
+    await tester.scrollUntilVisible(mic, 200);
+    await tester.pumpAndSettle();
+    await tester.tap(mic);
+    await tester.pumpAndSettle();
+    final auto = find.byKey(const Key('auto-combine'));
+    await tester.scrollUntilVisible(auto, 200);
+    await tester.pumpAndSettle();
+    await tester.tap(auto);
+    await tester.pumpAndSettle();
+    expect(client.auto.enabled, isTrue);
+    expect(client.auto.sources, isNot(contains('mic')));
+
+    final save = find.text('Save Video to Photos');
+    await tester.scrollUntilVisible(save, 200);
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(client.exported, ['camera']);
+    expect(phone.video, endsWith('morning.mp4'));
+    expect(find.text('Saved the combined video to Photos.'), findsOneWidget);
   });
 
   test('reads frames from an AVI', () {
@@ -373,23 +436,33 @@ class _FakeClient extends RecordingsClient {
   @override
   Future<Uint8List> playbackAudio(String folder) async => _wavBytes();
 
+  final downloaded = <String>[];
+  AutoCombine auto = const AutoCombine();
+
   @override
-  Future<ExportResult> exportCombined(
-    String folder,
-    List<String> sources,
-  ) async {
+  Future<CombineStatus> combine(String folder, List<String> sources) async {
     exported = sources;
-    return ExportResult(
-      folder: folder,
-      file: 'combined.zip',
-      sources: sources,
-      size: 4,
-    );
+    return CombineStatus(state: 'working', sources: sources);
   }
 
   @override
-  Future<Uint8List> fetchExport(String folder) async =>
-      Uint8List.fromList([0x50, 0x4b, 0x03, 0x04]);
+  Future<CombineStatus> combineStatus(String folder) async => exported == null
+      ? const CombineStatus(state: 'none')
+      : CombineStatus(state: 'done', sources: exported!, file: 'combined.mp4');
+
+  @override
+  Future<AutoCombine> autoCombine() async => auto;
+
+  @override
+  Future<AutoCombine> saveAutoCombine(AutoCombine settings) async =>
+      auto = settings;
+
+  @override
+  Future<void> download(String folder, String file, File dest) async =>
+      downloaded.add(file);
+
+  @override
+  Future<void> downloadCombined(String folder, File dest) async {}
 
   @override
   Future<Uint8List> preview(String folder, [String? file]) async {
@@ -399,6 +472,29 @@ class _FakeClient extends RecordingsClient {
 
   @override
   void close() {}
+}
+
+class _FakePhone extends PhoneExport {
+  int shared = 0;
+  String? video;
+
+  @override
+  Future<Directory> workspace(String folder) async => _FakeDirectory();
+
+  @override
+  Future<void> saveFiles(List<File> files, {Rect? origin}) async =>
+      shared = files.length;
+
+  @override
+  Future<void> saveVideo(File file) async => video = file.path;
+}
+
+class _FakeDirectory extends Fake implements Directory {
+  @override
+  String get path => 'exports';
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async => this;
 }
 
 Uint8List _aviBytes() {

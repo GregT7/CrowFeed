@@ -1,4 +1,4 @@
-"""Recording folders: start, stop, list, rename, fetch, preview, playback, and export."""
+"""Recording folders: start, stop, list, rename, fetch, preview, and playback."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import wave
-import zipfile
 from pathlib import Path
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -461,69 +460,6 @@ def main() -> int:
                 chunk = response.read(256)
                 if b"crowfeedframe" not in chunk and b"image/jpeg" not in chunk:
                     failures.append(f"playback video header {chunk[:80]!r}")
-
-            expect_http_error(
-                base + "/recordings/export",
-                "POST",
-                {"folder": "morning_session", "sources": []},
-                400,
-                failures,
-                "export with no sources",
-            )
-            expect_http_error(
-                base + "/recordings/export",
-                "POST",
-                {"folder": "morning_session", "sources": ["speaker"]},
-                400,
-                failures,
-                "export unknown source",
-            )
-
-            with http_post(
-                base + "/recordings/export",
-                {"folder": "morning_session", "sources": ["camera", "mic"]},
-            ) as response:
-                exported = read_json(response)
-                if exported.get("file") != "combined.zip":
-                    failures.append(f"export payload {exported!r}")
-                if exported.get("sources") != ["camera", "mic"]:
-                    failures.append(f"export sources {exported!r}")
-
-            with http_get(base + "/recordings/morning_session/export") as response:
-                blob = response.read()
-                if blob[:2] != b"PK":
-                    failures.append("combined export was not a zip")
-                else:
-                    with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-                        names = set(archive.namelist())
-                        if "camera.avi" not in names or "room.wav" not in names:
-                            failures.append(f"combined zip names {names!r}")
-                        if "logs.jsonl" in names:
-                            failures.append("combined zip included logs that were not chosen")
-
-            with http_post(
-                base + "/recordings/export",
-                {"folder": "morning_session", "sources": ["camera", "mic", "logs"]},
-            ) as response:
-                exported = read_json(response)
-                if set(exported.get("sources") or []) != {"camera", "mic", "logs"}:
-                    failures.append(f"full export sources {exported!r}")
-
-            with http_get(base + "/recordings/morning_session/files/combined.zip") as response:
-                blob = response.read()
-                if blob[:2] != b"PK":
-                    failures.append("fetch combined.zip did not return zip bytes")
-
-            with http_get(base + "/recordings") as response:
-                listing = read_json(response)
-                files = {
-                    item.get("name")
-                    for item in (listing.get("folders") or [{}])[0].get("files") or []
-                }
-                if "combined.zip" not in files:
-                    failures.append(f"export missing from list {files!r}")
-                if "camera.avi" not in files or "room.wav" not in files:
-                    failures.append(f"original files missing after export {files!r}")
 
             from live_view.recorder import Recorder, jpeg_size
 

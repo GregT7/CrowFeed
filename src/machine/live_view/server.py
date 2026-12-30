@@ -12,6 +12,7 @@ from typing import Optional
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
 from config import REPO_ROOT
+from live_view.combine import Combiner
 from live_view.logs import query_events, resolve_log_path, write_health_events
 from live_view.parts import check_parts
 from live_view.recorder import Recorder, RecordingError
@@ -391,6 +392,9 @@ def create_app(
     )
     app.config["CROWFEED_HUB"] = hub
     app.config["CROWFEED_RECORDER"] = recorder
+    combiner = Combiner(recorder)
+    recorder.is_busy = combiner.busy
+    app.config["CROWFEED_COMBINER"] = combiner
     app.config["CROWFEED_STORE"] = store
     app.config["CROWFEED_HARDWARE"] = hardware
     app.config["CROWFEED_AUDIO"] = audio
@@ -663,7 +667,9 @@ def create_app(
     @app.route("/recordings/stop", methods=["POST"])
     def recordings_stop():
         try:
-            return jsonify(recorder.stop())
+            result = recorder.stop()
+            combiner.after_recording(result["folder"])
+            return jsonify(result)
         except RecordingError as exc:
             return _recording_error(exc)
 
@@ -771,27 +777,38 @@ def create_app(
             return _recording_error(exc)
         return send_file(path, mimetype="audio/wav", max_age=0, as_attachment=False, download_name=path.name)
 
-    @app.route("/recordings/export", methods=["POST"])
-    def recordings_export():
+    @app.route("/recordings/combine", methods=["POST"])
+    def recordings_combine():
         body = _json_body()
         try:
-            return jsonify(recorder.export_combined(body.get("folder", ""), body.get("sources")))
+            return jsonify(combiner.start(body.get("folder", ""), body.get("sources")))
         except RecordingError as exc:
             return _recording_error(exc)
 
-    @app.route("/recordings/<folder>/export")
-    def recordings_export_file(folder):
+    @app.route("/recordings/combine/settings", methods=["GET", "PUT"])
+    def recordings_combine_settings():
+        if request.method == "GET":
+            return jsonify(combiner.settings())
+        body = _json_body()
         try:
-            path = recorder.export_path(folder)
+            return jsonify(combiner.save_settings(body.get("enabled"), body.get("sources")))
         except RecordingError as exc:
             return _recording_error(exc)
-        return send_file(
-            path,
-            mimetype="application/zip",
-            max_age=0,
-            as_attachment=True,
-            download_name=path.name,
-        )
+
+    @app.route("/recordings/<folder>/combine")
+    def recordings_combine_status(folder):
+        try:
+            return jsonify(combiner.status(folder))
+        except RecordingError as exc:
+            return _recording_error(exc)
+
+    @app.route("/recordings/<folder>/combine/file")
+    def recordings_combine_file(folder):
+        try:
+            path = combiner.file_path(folder)
+        except RecordingError as exc:
+            return _recording_error(exc)
+        return send_file(path, mimetype="video/mp4", max_age=0, as_attachment=True, download_name=path.name)
 
     @app.teardown_appcontext
     def _teardown(_exc):
@@ -801,6 +818,9 @@ def create_app(
 
 
 def shutdown_app(app: Flask) -> None:
+    combiner = app.config.get("CROWFEED_COMBINER")
+    if combiner is not None:
+        combiner.close()
     recorder = app.config.get("CROWFEED_RECORDER")
     stop = app.config.get("CROWFEED_LOG_STOP")
     if stop is not None:

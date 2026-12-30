@@ -23,8 +23,10 @@ Raspberry Pi OS already includes many of these. Install what is missing:
 ```bash
 sudo apt update
 sudo apt install -y python3-pip python3-pygame python3-gpiozero python3-picamera2 \
-  python3-pil python3-numpy python3-flask alsa-utils portaudio19-dev
+  python3-pil python3-numpy python3-flask alsa-utils portaudio19-dev ffmpeg
 ```
+
+`ffmpeg` combines a recording's tracks into one MP4 for the phone app.
 
 `picamera2` is provided by Raspberry Pi OS packages. Prefer the apt package over a random pip build.
 

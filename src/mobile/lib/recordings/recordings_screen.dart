@@ -8,6 +8,7 @@ import '../format.dart';
 import '../live_view/live_session.dart';
 import '../live_view/machine_address.dart';
 import '../theme.dart';
+import 'phone_export.dart';
 import 'playback_screen.dart';
 import 'recordings_client.dart';
 
@@ -18,10 +19,17 @@ const recordingsCacheKey = 'recordings';
 ///
 /// Stories US-L03 to US-L07 and US-L09 in `spec/stories.md`.
 class RecordingsScreen extends StatefulWidget {
-  const RecordingsScreen({super.key, this.client});
+  const RecordingsScreen({
+    super.key,
+    this.client,
+    this.phone = const PhoneExport(),
+    this.pollEvery = const Duration(seconds: 2),
+  });
 
   /// When set, skip the saved machine address. Used by tests.
   final RecordingsClient? client;
+  final PhoneExport phone;
+  final Duration pollEvery;
 
   @override
   State<RecordingsScreen> createState() => _RecordingsScreenState();
@@ -39,8 +47,10 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   RecordingSortOrder _sortOrder = RecordingSortOrder.descending;
   final _previews = <String, Uint8List>{};
   final _filePreviews = <String, Future<Uint8List>>{};
-  final _exportSources = <String>{'camera', 'mic', 'logs'};
+  final _sources = <String>{...combineSources};
+  AutoCombine _auto = const AutoCombine();
   String? _exportNote;
+  String? _progress;
 
   @override
   void initState() {
@@ -71,6 +81,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
       _client = RecordingsClient(machine);
       _ownsClient = true;
     }
+    _loadAuto();
     final known = await _cache.read(
       _client!.machine,
       recordingsCacheKey,
@@ -188,37 +199,147 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     );
   }
 
-  Future<void> _export(RecordingFolder folder) async {
+  Future<void> _loadAuto() async {
+    try {
+      final auto = await _client!.autoCombine();
+      if (!mounted) return;
+      setState(() {
+        _auto = auto;
+        if (auto.enabled) {
+          _sources
+            ..clear()
+            ..addAll(auto.sources);
+        }
+      });
+    } on Exception {
+      // Older machines have no combine settings.
+    }
+  }
+
+  Future<void> _saveAuto(bool enabled) async {
     final client = _client;
     if (client == null) return;
-    if (_exportSources.isEmpty) {
-      setState(() => _error = 'Choose at least one source to export.');
+    final sources = [
+      for (final source in combineSources)
+        if (_sources.contains(source)) source,
+    ];
+    if (enabled && !sources.any(videoSources.contains)) {
+      setState(() => _error = 'Choose the camera or the screen.');
       return;
     }
+    try {
+      final saved = await client.saveAutoCombine(
+        AutoCombine(
+          enabled: enabled,
+          sources: sources.any(videoSources.contains) ? sources : _auto.sources,
+        ),
+      );
+      if (mounted) setState(() => _auto = saved);
+    } on Exception catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    }
+  }
+
+  String _message(Exception error) => switch (error) {
+    HttpException(:final message) => message,
+    ExportException(:final message) => message,
+    _ => "Couldn't finish the export. Check the connection to the machine.",
+  };
+
+  Future<void> _run(String progress, Future<String?> Function() task) async {
     setState(() {
       _busy = true;
       _error = null;
       _exportNote = null;
+      _progress = progress;
     });
     try {
-      final sources = [
-        for (final source in const ['camera', 'mic', 'logs'])
-          if (_exportSources.contains(source)) source,
-      ];
-      final result = await client.exportCombined(folder.name, sources);
-      final bytes = await client.fetchExport(folder.name);
-      final path =
-          '${Directory.systemTemp.path}${Platform.pathSeparator}${folder.name}_${result.file}';
-      await File(path).writeAsBytes(bytes, flush: true);
-      if (!mounted) return;
-      setState(() => _exportNote = 'Saved ${result.file} to $path');
-      await _reload();
+      final note = await task();
+      if (mounted) setState(() => _exportNote = note);
     } on Exception catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = error.toString();
-      });
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progress = null;
+        });
+      }
+    }
+  }
+
+  File _in(Directory dir, String name) =>
+      File('${dir.path}${Platform.pathSeparator}$name');
+
+  Future<void> _exportFiles(RecordingFolder folder, [RecordingFile? only]) {
+    final client = _client!;
+    final size = MediaQuery.sizeOf(context);
+    final origin = Rect.fromCenter(
+      center: size.center(Offset.zero),
+      width: 1,
+      height: 1,
+    );
+    return _run('Downloading to this phone...', () async {
+      final dir = await widget.phone.workspace(folder.name);
+      final files = <File>[];
+      for (final file in only == null ? folder.files : [only]) {
+        final dest = _in(dir, file.name);
+        await client.download(folder.name, file.name, dest);
+        files.add(dest);
+      }
+      await widget.phone.saveFiles(files, origin: origin);
+      return null;
+    });
+  }
+
+  Future<void> _combine(RecordingFolder folder) async {
+    final client = _client!;
+    final sources = [
+      for (final source in folder.combinable)
+        if (_sources.contains(source)) source,
+    ];
+    if (!sources.any(videoSources.contains)) {
+      setState(() => _error = 'Choose the camera or the screen.');
+      return;
+    }
+    await _run('Combining on the machine...', () async {
+      var status = await client.combineStatus(folder.name);
+      final same =
+          status.state == 'done' &&
+          status.file != null &&
+          status.sources.length == sources.length &&
+          status.sources.every(sources.contains);
+      if (!same && status.state != 'working') {
+        status = await client.combine(folder.name, sources);
+      }
+      while (status.state == 'working') {
+        await Future<void>.delayed(widget.pollEvery);
+        if (!mounted) return null;
+        status = await client.combineStatus(folder.name);
+      }
+      if (status.state != 'done') {
+        throw ExportException(
+          status.error.isEmpty
+              ? "Couldn't combine this recording."
+              : status.error,
+        );
+      }
+      if (mounted) setState(() => _progress = 'Saving to Photos...');
+      final dir = await widget.phone.workspace(folder.name);
+      final video = _in(dir, '${folder.name}.mp4');
+      await client.downloadCombined(folder.name, video);
+      await widget.phone.saveVideo(video);
+      try {
+        await dir.delete(recursive: true);
+      } on FileSystemException {
+        // The next export clears it.
+      }
+      return 'Saved the combined video to Photos.';
+    });
+    if (mounted && _exportNote != null) {
+      final note = _exportNote;
+      await _reload();
+      if (mounted) setState(() => _exportNote = note);
     }
   }
 
@@ -271,6 +392,31 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         ],
       ),
       body: open == null ? _folderList() : _fileList(open),
+      bottomNavigationBar: open == null ? null : _status(),
+    );
+  }
+
+  Widget? _status() {
+    final text = _progress ?? _error ?? _exportNote;
+    if (text == null) return null;
+    return SafeArea(
+      child: Container(
+        color: Pixel.woodDark,
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            if (_progress != null) ...[
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(child: Text(text)),
+          ],
+        ),
+      ),
     );
   }
 
@@ -400,38 +546,57 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
           icon: const Icon(Icons.play_arrow),
           label: const Text('Play Recording'),
         ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: ready ? () => _exportFiles(folder) : null,
+          icon: const Icon(Icons.phone_iphone),
+          label: const Text('Export Files to Phone'),
+        ),
         const SizedBox(height: 16),
         for (final file in folder.files) _fileTile(folder, file),
         const SizedBox(height: 16),
         PixelPanel(
-          title: 'Combined Export',
+          title: 'Combine Into Video',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final source in const ['camera', 'mic', 'logs'])
+              for (final source in folder.combinable)
                 CheckboxListTile(
+                  key: Key('source-$source'),
                   contentPadding: EdgeInsets.zero,
-                  title: Text(titleCase(source)),
-                  value: _exportSources.contains(source),
-                  onChanged: (value) => _toggleSource(source, value),
+                  title: Text(_sourceLabel(source)),
+                  value: _sources.contains(source),
+                  onChanged: _busy
+                      ? null
+                      : (value) => _toggleSource(source, value),
                 ),
+              CheckboxListTile(
+                key: const Key('auto-combine'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Auto Combine New Recordings'),
+                value: _auto.enabled,
+                onChanged: _busy ? null : (on) => _saveAuto(on == true),
+              ),
               const SizedBox(height: 8),
               FilledButton.icon(
-                onPressed: ready ? () => _export(folder) : null,
-                icon: const Icon(Icons.download),
-                label: const Text('Export Combined File'),
+                onPressed: ready ? () => _combine(folder) : null,
+                icon: const Icon(Icons.photo_library),
+                label: const Text('Save Video to Photos'),
               ),
             ],
           ),
         ),
-        if (_exportNote != null) ...[
-          Text(_exportNote!),
-          const SizedBox(height: 8),
-        ],
-        if (_error != null) Text(_error!),
       ],
     );
   }
+
+  String _sourceLabel(String source) => switch (source) {
+    'camera' => 'Main Camera',
+    'screen' => 'Game Display',
+    'mic' => 'Microphone',
+    'speaker' => 'Game Sound',
+    _ => titleCase(source),
+  };
 
   Widget _fileTile(RecordingFolder folder, RecordingFile file) {
     return ListTile(
@@ -443,10 +608,22 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
       ),
       title: Text(file.name),
       subtitle: Text(titleCase(file.kind)),
-      trailing: IconButton(
-        tooltip: 'Rename File',
-        icon: const Icon(Icons.edit),
-        onPressed: () => _renameFile(folder, file),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: 'Export File to Phone',
+            icon: const Icon(Icons.ios_share),
+            onPressed: _busy || _inProgress(folder)
+                ? null
+                : () => _exportFiles(folder, file),
+          ),
+          IconButton(
+            tooltip: 'Rename File',
+            icon: const Icon(Icons.edit),
+            onPressed: () => _renameFile(folder, file),
+          ),
+        ],
       ),
     );
   }
@@ -491,10 +668,11 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   void _toggleSource(String source, bool? value) {
     setState(() {
       if (value == true) {
-        _exportSources.add(source);
+        _sources.add(source);
       } else {
-        _exportSources.remove(source);
+        _sources.remove(source);
       }
     });
+    if (_auto.enabled) _saveAuto(true);
   }
 }

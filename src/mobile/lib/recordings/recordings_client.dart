@@ -58,19 +58,54 @@ class RecordingsClient {
     return _bytes('/recordings/${Uri.encodeComponent(folder)}/playback/audio');
   }
 
-  Future<ExportResult> exportCombined(
-    String folder,
-    List<String> sources,
-  ) async {
-    final payload = await _json('POST', '/recordings/export', {
+  Future<CombineStatus> combine(String folder, List<String> sources) async {
+    final payload = await _json('POST', '/recordings/combine', {
       'folder': folder,
       'sources': sources,
     });
-    return ExportResult.fromJson(payload);
+    return CombineStatus.fromJson(payload);
   }
 
-  Future<Uint8List> fetchExport(String folder) {
-    return _bytes('/recordings/${Uri.encodeComponent(folder)}/export');
+  Future<CombineStatus> combineStatus(String folder) async {
+    final payload = await _json(
+      'GET',
+      '/recordings/${Uri.encodeComponent(folder)}/combine',
+    );
+    return CombineStatus.fromJson(payload);
+  }
+
+  Future<AutoCombine> autoCombine() async =>
+      AutoCombine.fromJson(await _json('GET', '/recordings/combine/settings'));
+
+  Future<AutoCombine> saveAutoCombine(AutoCombine settings) async =>
+      AutoCombine.fromJson(
+        await _json('PUT', '/recordings/combine/settings', settings.toJson()),
+      );
+
+  /// Streams one recording file to [dest] without holding it in memory.
+  Future<void> download(String folder, String file, File dest) => _download(
+    '/recordings/${Uri.encodeComponent(folder)}/files/${Uri.encodeComponent(file)}',
+    dest,
+  );
+
+  Future<void> downloadCombined(String folder, File dest) => _download(
+    '/recordings/${Uri.encodeComponent(folder)}/combine/file',
+    dest,
+  );
+
+  Future<void> _download(String path, File dest) async {
+    final request = await _client.getUrl(machine.resolve(path));
+    final response = await request.close().timeout(const Duration(seconds: 20));
+    if (response.statusCode != HttpStatus.ok) {
+      await response.drain<void>();
+      throw HttpException('$path returned ${response.statusCode}');
+    }
+    final sink = dest.openWrite();
+    try {
+      await sink.addStream(response.timeout(const Duration(seconds: 30)));
+    } finally {
+      await sink.close();
+    }
   }
 
   Future<Uint8List> preview(String folder, [String? file]) async {
@@ -167,6 +202,7 @@ class RecordingFolder {
     required this.updated,
     required this.mainStill,
     required this.files,
+    this.sources,
   });
 
   final String name;
@@ -174,6 +210,16 @@ class RecordingFolder {
   final String updated;
   final String mainStill;
   final List<RecordingFile> files;
+
+  /// Tracks that can be combined, or null from an older machine.
+  final List<String>? sources;
+
+  List<String> get combinable => [
+    for (final source in combineSources)
+      if (sources?.contains(source) ??
+          files.any((file) => file.name.startsWith('$source.')))
+        source,
+  ];
 
   /// Identifies saved media for this recording, even after a rename.
   String mediaKey(String what, [int size = 0]) => 'media:$created:$what:$size';
@@ -183,6 +229,7 @@ class RecordingFolder {
     'created': created,
     'updated': updated,
     'main_still': mainStill,
+    if (sources != null) 'sources': sources,
     'files': [
       for (final file in files)
         {'name': file.name, 'kind': file.kind, 'size': file.size},
@@ -204,8 +251,52 @@ class RecordingFolder {
       updated: json['updated'] as String? ?? '',
       mainStill: json['main_still'] as String? ?? 'still.jpg',
       files: files,
+      sources: json['sources'] is List ? _strings(json['sources']) : null,
     );
   }
+}
+
+const combineSources = ['camera', 'screen', 'mic', 'speaker'];
+const videoSources = {'camera', 'screen'};
+
+List<String> _strings(Object? value) => [
+  for (final item in value is List ? value : const []) item.toString(),
+];
+
+class CombineStatus {
+  const CombineStatus({
+    required this.state,
+    this.sources = const [],
+    this.file,
+    this.error = '',
+  });
+
+  /// none, working, done, or failed.
+  final String state;
+  final List<String> sources;
+  final String? file;
+  final String error;
+
+  factory CombineStatus.fromJson(Map<String, dynamic> json) => CombineStatus(
+    state: json['state'] as String? ?? 'none',
+    sources: _strings(json['sources']),
+    file: json['file'] as String?,
+    error: json['error'] as String? ?? '',
+  );
+}
+
+class AutoCombine {
+  const AutoCombine({this.enabled = false, this.sources = combineSources});
+
+  final bool enabled;
+  final List<String> sources;
+
+  Map<String, dynamic> toJson() => {'enabled': enabled, 'sources': sources};
+
+  factory AutoCombine.fromJson(Map<String, dynamic> json) => AutoCombine(
+    enabled: json['enabled'] == true,
+    sources: _strings(json['sources']),
+  );
 }
 
 class RecordingFile {
@@ -290,32 +381,6 @@ class PlaybackInfo {
       camera: json['camera'] as String?,
       mic: json['mic'] as String?,
       logs: json['logs'] as String?,
-    );
-  }
-}
-
-class ExportResult {
-  ExportResult({
-    required this.folder,
-    required this.file,
-    required this.sources,
-    required this.size,
-  });
-
-  final String folder;
-  final String file;
-  final List<String> sources;
-  final int size;
-
-  factory ExportResult.fromJson(Map<String, dynamic> json) {
-    return ExportResult(
-      folder: json['folder'] as String? ?? '',
-      file: json['file'] as String? ?? 'combined.zip',
-      sources: [
-        for (final item in json['sources'] as List? ?? const [])
-          item.toString(),
-      ],
-      size: (json['size'] as num?)?.toInt() ?? 0,
     );
   }
 }

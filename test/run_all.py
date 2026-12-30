@@ -30,6 +30,7 @@ TESTS = [
     "14_live_logs.py",
     "14_health_logs.py",
     "15_desktop.py",
+    "16_combine.py",
 ]
 
 

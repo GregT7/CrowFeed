@@ -8,7 +8,6 @@ import shutil
 import struct
 import threading
 import time
-import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -25,8 +24,6 @@ STILL_NAME = "still.jpg"
 CAMERA_NAME = "camera.avi"
 MIC_NAME = "mic.wav"
 LOGS_NAME = "logs.jsonl"
-EXPORT_NAME = "combined.zip"
-EXPORT_SOURCES = ("camera", "mic", "logs")
 SPEAKER_NAME = "speaker.wav"
 SPEAKER_CUES_NAME = "speaker.jsonl"
 SCREEN_NAME = "screen.avi"
@@ -383,6 +380,8 @@ class Recorder:
         self._audio_start = 0.0
         self._speaker_start = 0.0
         self._screen_start = 0.0
+        self._ended = 0.0
+        self.is_busy = lambda directory: False
         self._frame_count = 0
         self._screen_frame_count = 0
         self._speaker_cues: list[dict] = []
@@ -415,6 +414,7 @@ class Recorder:
             self._audio_start = 0.0
             self._speaker_start = time.time()
             self._screen_start = 0.0
+            self._ended = 0.0
             self._frame_count = 0
             self._screen_frame_count = 0
             self._speaker_cues = []
@@ -534,6 +534,8 @@ class Recorder:
         src = self._folder_path(folder)
         dest_name = safe_name(name)
         dest = self.recordings_dir / dest_name
+        if self.is_busy(src):
+            raise RecordingError("cannot rename while combining", 409)
         with self._lock:
             if self._active and self._folder is not None and self._folder.resolve() == src.resolve():
                 raise RecordingError("cannot rename the recording in progress", 409)
@@ -551,6 +553,8 @@ class Recorder:
         dest_name = safe_name(name)
         src = directory / src_name
         dest = directory / dest_name
+        if self.is_busy(directory):
+            raise RecordingError("cannot rename while combining", 409)
         with self._lock:
             if self._active and self._folder is not None and self._folder.resolve() == directory.resolve():
                 raise RecordingError("cannot rename files while recording", 409)
@@ -673,65 +677,12 @@ class Recorder:
             raise RecordingError("camera recording not found", 404)
         return read_avi_frame(directory / camera, int(index))
 
-    def export_combined(self, folder: str, sources) -> dict:
-        directory = self._ready_folder(folder)
-        chosen = self._export_sources(sources)
-        meta = self._read_meta(directory)
-        available = self._source_files(directory, meta)
-        packed = []
-        dest = directory / EXPORT_NAME
-        with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for source in chosen:
-                name = available.get(source)
-                if not name:
-                    raise RecordingError(f"{source} not found", 404)
-                archive.write(directory / name, arcname=name)
-                packed.append({"source": source, "file": name})
-        meta["updated"] = utc_now()
-        meta["export"] = {"file": EXPORT_NAME, "sources": chosen}
-        self._write_meta(directory, meta)
-        return {
-            "ok": True,
-            "folder": directory.name,
-            "file": EXPORT_NAME,
-            "sources": chosen,
-            "files": packed,
-            "size": dest.stat().st_size,
-        }
-
-    def export_path(self, folder: str) -> Path:
-        directory = self._folder_path(folder)
-        path = directory / EXPORT_NAME
-        if not path.is_file():
-            raise RecordingError("export not found", 404)
-        return path
-
     def _ready_folder(self, folder: str) -> Path:
         directory = self._folder_path(folder)
         with self._lock:
             if self._active and self._folder is not None and self._folder.resolve() == directory.resolve():
                 raise RecordingError("recording still in progress", 409)
         return directory
-
-    def _export_sources(self, sources) -> list[str]:
-        if sources is None:
-            chosen = list(EXPORT_SOURCES)
-        elif isinstance(sources, str):
-            chosen = [sources]
-        elif isinstance(sources, (list, tuple)):
-            chosen = [str(item) for item in sources]
-        else:
-            raise RecordingError("invalid sources")
-        cleaned = []
-        for item in chosen:
-            name = str(item or "").strip().lower()
-            if name not in EXPORT_SOURCES:
-                raise RecordingError("invalid sources")
-            if name not in cleaned:
-                cleaned.append(name)
-        if not cleaned:
-            raise RecordingError("choose at least one source")
-        return cleaned
 
     def _source_files(self, directory: Path, meta: dict) -> dict:
         mapped = dict(meta.get("files") or {})
@@ -756,6 +707,7 @@ class Recorder:
 
     def _finish_locked(self) -> None:
         self._active = False
+        self._ended = time.time()
         avi = self._avi
         wav = self._wav
         screen_avi = self._screen_avi
@@ -831,8 +783,15 @@ class Recorder:
         meta = self._read_meta(path)
         files = []
         for child in sorted(path.iterdir(), key=lambda item: item.name.lower()):
-            if child.is_file():
+            if child.is_file() and not child.name.startswith("."):
                 files.append({"name": child.name, "kind": file_kind(child.name), "size": child.stat().st_size})
+        mapped = meta.get("files") or {}
+        names = {item["name"] for item in files}
+        sources = [
+            source
+            for source, default in (("camera", CAMERA_NAME), ("screen", SCREEN_NAME), ("mic", MIC_NAME), ("speaker", SPEAKER_NAME))
+            if (mapped.get(source) or default) in names
+        ]
         created = meta.get("created") or datetime.fromtimestamp(path.stat().st_ctime, timezone.utc).isoformat()
         updated = meta.get("updated") or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
         still = meta.get("main_still") or STILL_NAME
@@ -842,6 +801,7 @@ class Recorder:
             "updated": updated,
             "main_still": still,
             "recording": bool(meta.get("recording")),
+            "sources": sources,
             "files": files,
         }
 
@@ -876,6 +836,7 @@ class Recorder:
             "audio_start": self._audio_start,
             "speaker_start": self._speaker_start,
             "screen_start": self._screen_start,
+            "ended": self._ended,
             "sample_rate": self.sample_rate,
             "channels": self.channels,
             "sample_width": self.sample_width,

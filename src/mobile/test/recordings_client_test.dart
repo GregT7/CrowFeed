@@ -53,11 +53,17 @@ void main() {
       } else if (path == '/recordings/rename') {
         final body = jsonDecode(await utf8.decodeStream(request)) as Map;
         folders[0]['name'] = body['name'] as String;
-        request.response.write(jsonEncode({'ok': true, 'folder': body['name']}));
+        request.response.write(
+          jsonEncode({'ok': true, 'folder': body['name']}),
+        );
       } else if (path == '/recordings/rename_file') {
         final body = jsonDecode(await utf8.decodeStream(request)) as Map;
         request.response.write(
-          jsonEncode({'ok': true, 'folder': body['folder'], 'file': body['name']}),
+          jsonEncode({
+            'ok': true,
+            'folder': body['folder'],
+            'file': body['name'],
+          }),
         );
       } else if (path.endsWith('/playback')) {
         request.response.write(
@@ -85,20 +91,32 @@ void main() {
       } else if (path.endsWith('/playback/audio')) {
         request.response.headers.contentType = ContentType('audio', 'wav');
         request.response.add([0x52, 0x49, 0x46, 0x46]);
-      } else if (path == '/recordings/export') {
+      } else if (path == '/recordings/combine') {
         final body = jsonDecode(await utf8.decodeStream(request)) as Map;
         request.response.write(
           jsonEncode({
             'ok': true,
             'folder': body['folder'],
-            'file': 'combined.zip',
+            'state': 'working',
             'sources': body['sources'],
-            'size': 4,
           }),
         );
-      } else if (path.endsWith('/export')) {
-        request.response.headers.contentType = ContentType('application', 'zip');
-        request.response.add([0x50, 0x4b, 0x03, 0x04]);
+      } else if (path == '/recordings/combine/settings') {
+        final body = request.method == 'PUT'
+            ? jsonDecode(await utf8.decodeStream(request)) as Map
+            : {'enabled': false, 'sources': combineSources};
+        request.response.write(jsonEncode({'ok': true, ...body}));
+      } else if (path.endsWith('/combine')) {
+        request.response.write(
+          jsonEncode({
+            'ok': true,
+            'state': 'done',
+            'file': 'combined.mp4',
+            'sources': ['camera', 'mic'],
+          }),
+        );
+      } else if (path.endsWith('/combine/file') || path.contains('/files/')) {
+        request.response.add([0, 0, 0, 24]);
       } else if (path.endsWith('/preview')) {
         request.response.headers.contentType = ContentType('image', 'jpeg');
         request.response.add(_jpeg);
@@ -139,9 +157,24 @@ void main() {
     expect(await client.playbackFrame('renamed', 0), _jpeg);
     expect(await client.playbackAudio('renamed'), [0x52, 0x49, 0x46, 0x46]);
 
-    final exported = await client.exportCombined('renamed', ['camera', 'logs']);
-    expect(exported.file, 'combined.zip');
-    expect(exported.sources, ['camera', 'logs']);
-    expect(await client.fetchExport('renamed'), [0x50, 0x4b, 0x03, 0x04]);
+    final started = await client.combine('renamed', ['camera', 'mic']);
+    expect(started.state, 'working');
+    expect(started.sources, ['camera', 'mic']);
+    expect((await client.combineStatus('renamed')).file, 'combined.mp4');
+    expect((await client.autoCombine()).enabled, isFalse);
+    final auto = await client.saveAutoCombine(
+      const AutoCombine(enabled: true, sources: ['screen']),
+    );
+    expect(auto.enabled, isTrue);
+    expect(auto.sources, ['screen']);
+
+    final dir = await Directory.systemTemp.createTemp('crowfeed');
+    addTearDown(() => dir.delete(recursive: true));
+    final video = File('${dir.path}/video.mp4');
+    await client.downloadCombined('renamed', video);
+    expect(await video.readAsBytes(), [0, 0, 0, 24]);
+    final file = File('${dir.path}/camera.avi');
+    await client.download('renamed', 'camera.avi', file);
+    expect(await file.readAsBytes(), [0, 0, 0, 24]);
   });
 }
