@@ -210,6 +210,52 @@ class RoundController:
             self._wait_for_sound()
         self._show_resting()
 
+    def snapshot(self) -> dict:
+        """The session state needed to pick up where this game left off."""
+        return {
+            "stock": self.stock.remaining(),
+            "starting_stock": self.stock.starting_stock,
+            "total_rewards": self.stock.total_rewards,
+            "roll_limit": self.roll_limit,
+            "rolls_left": self.rolls_left,
+            "rounds_played": self.rounds_played,
+            "grid": [list(row) for row in self.grid],
+            "last_winning_lines": list(self.last_winning_lines),
+            "last_foods_dispensed": list(self.last_foods_dispensed),
+        }
+
+    def restore(self, saved: dict) -> None:
+        """Load a snapshot() from before a restart. Call resume_session() next."""
+        self.stock.restore(
+            saved.get("stock") or {},
+            int(saved.get("total_rewards", 0)),
+            saved.get("starting_stock"),
+        )
+        old_limit = int(saved.get("roll_limit", self.roll_limit))
+        left = int(saved.get("rolls_left", self.rolls_left)) + (self.roll_limit - old_limit)
+        self.rolls_left = max(0, min(self.roll_limit, left))
+        self.rounds_played = max(0, int(saved.get("rounds_played", 0)))
+        self.last_winning_lines = list(saved.get("last_winning_lines") or [])
+        self.last_foods_dispensed = list(saved.get("last_foods_dispensed") or [])
+        grid = force_grid(saved["grid"]) if saved.get("grid") else None
+        if grid is not None and all(food in self.stock.foods for row in grid for food in row):
+            self.grid = grid
+        elif not self.stock.is_stopped():
+            self.grid = generate_grid(
+                0,
+                rng=self.rng,
+                foods=self.stock.foods,
+                stock=self.stock.remaining(),
+                **self._win_rules(),
+            )
+        self.state = "stopped" if self.is_stopped() else "idle"
+        self.display.set_rolls(self.rolls_left, self.roll_limit)
+
+    def resume_session(self) -> None:
+        """Show a restored session without the start animation."""
+        self.display.set_rolls(self.rolls_left, self.roll_limit)
+        self._show_resting()
+
     def force_next_grid(self, grid) -> None:
         """Bench helper: the next round settles on this 3x3 grid, if stock can pay it."""
         self._forced_grid = force_grid(grid)

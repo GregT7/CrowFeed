@@ -31,6 +31,7 @@ TESTS = [
     "14_health_logs.py",
     "15_desktop.py",
     "16_combine.py",
+    "17_restart.py",
 ]
 
 

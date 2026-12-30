@@ -142,6 +142,44 @@ def _db_path(config: dict, log_path: Path) -> Path:
     return REPO_ROOT / "data" / "crowfeed.sqlite"
 
 
+def resume_path(config: dict) -> Path:
+    """Where game state waits while the game restarts."""
+    return _db_path(config, _log_path(config)).parent / "resume_state.json"
+
+
+def save_resume_state(state: dict, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    tmp_path.replace(path)
+
+
+def take_resume_state(path: Path) -> Optional[dict]:
+    """Read and delete saved game state, so it is used at most once."""
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = None
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return state if isinstance(state, dict) else None
+
+
+def _bind_server(host: str, port: int, app, attempts: int = 10):
+    from werkzeug.serving import make_server
+
+    for attempt in range(attempts):
+        try:
+            return make_server(host, port, app, threaded=True)
+        except (OSError, SystemExit):
+            # werkzeug exits on a bind error; give a just-released port a moment.
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.3)
+
+
 class CrowFeedApp:
     """Owns the devices, the round controller, and the optional live view server."""
 
@@ -153,6 +191,7 @@ class CrowFeedApp:
         enable_flask: bool = True,
         headless: Optional[bool] = None,
         config_path=None,
+        resume_from=None,
     ):
         self.config = dict(config)
         self.config_path = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
@@ -172,6 +211,9 @@ class CrowFeedApp:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._started = False
+        self.resume_from = Path(resume_from) if resume_from is not None else None
+        self.restart_requested = False
+        self.restart_delay_s = 0.25
 
     def start(self) -> None:
         if self._started:
@@ -204,20 +246,30 @@ class CrowFeedApp:
         self.controller.on_wait = self._poll_keys
         if self.force_grid_value is not None:
             self.controller.force_next_grid(self.force_grid_value)
+        resumed = False
+        if self.resume_from is not None:
+            saved = take_resume_state(self.resume_from)
+            if saved is not None:
+                try:
+                    self.controller.restore(saved)
+                    resumed = True
+                except (TypeError, ValueError, AttributeError) as exc:
+                    print(f"Could not restore game state: {exc}", flush=True)
         if self.enable_flask:
             self._start_flask()
         self._started = True
         with self._lock:
-            self.controller.start_session()
+            if resumed:
+                self.controller.resume_session()
+            else:
+                self.controller.start_session()
             if self.log is not None:
-                self.log.write(
-                    "session_start",
-                    extra={"mock": self.mock, "rolls_left": self.controller.rolls_left},
-                )
+                extra = {"mock": self.mock, "rolls_left": self.controller.rolls_left}
+                if resumed:
+                    extra["resumed"] = True
+                self.log.write("session_start", extra=extra)
 
     def _start_flask(self) -> None:
-        from werkzeug.serving import make_server
-
         cameras = getattr(self.hardware, "cameras", None)
         self.flask_app = create_app(
             camera=self.hardware.camera,
@@ -233,10 +285,12 @@ class CrowFeedApp:
             put_settings=self.put_settings,
             mock=self.mock,
             get_stock=self.get_stock,
+            request_restart=self.request_restart,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))
-        self._http_server = make_server(host, port, self.flask_app, threaded=True)
+        attempts = 10 if self.resume_from is not None else 1
+        self._http_server = _bind_server(host, port, self.flask_app, attempts)
         self._http_thread = threading.Thread(
             target=self._http_server.serve_forever,
             name="crowfeed-flask",
@@ -246,7 +300,17 @@ class CrowFeedApp:
         print(f"CrowFeed live view: http://127.0.0.1:{port}/", flush=True)
 
     def request_stop(self, *_args) -> None:
+        self.restart_requested = False
         self._stop.set()
+
+    def request_restart(self) -> None:
+        """Ask run_forever() to save the game and close so main() can reopen it."""
+        if self._stop.is_set() or self.restart_requested:
+            return
+        self.restart_requested = True
+        timer = threading.Timer(self.restart_delay_s, self._stop.set)
+        timer.daemon = True
+        timer.start()
 
     def get_settings(self) -> dict:
         with self._lock:
@@ -314,6 +378,12 @@ class CrowFeedApp:
         except KeyboardInterrupt:
             self.request_stop()
         finally:
+            if self.restart_requested and self.controller is not None:
+                with self._lock:
+                    try:
+                        save_resume_state(self.controller.snapshot(), resume_path(self.config))
+                    except OSError as exc:
+                        print(f"Could not save game state: {exc}", flush=True)
             self.close()
 
     def close(self) -> None:
@@ -321,6 +391,10 @@ class CrowFeedApp:
         if self._http_server is not None:
             try:
                 self._http_server.shutdown()
+            except Exception:
+                pass
+            try:
+                self._http_server.server_close()
             except Exception:
                 pass
             self._http_server = None
@@ -380,24 +454,36 @@ class CrowFeedApp:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    config = apply_cli_overrides(load_config(args.config), args)
     forced = parse_force_grid(args.force_grid) if args.force_grid else None
-    app = CrowFeedApp(
-        config,
-        mock=wants_mocks(config),
-        force_grid_value=forced,
-        enable_flask=not args.no_flask,
-        headless=True if args.headless else None,
-        config_path=args.config,
-    )
+
+    def build(resume_from=None) -> CrowFeedApp:
+        config = apply_cli_overrides(load_config(args.config), args)
+        return CrowFeedApp(
+            config,
+            mock=wants_mocks(config),
+            force_grid_value=forced,
+            enable_flask=not args.no_flask,
+            headless=True if args.headless else None,
+            config_path=args.config,
+            resume_from=resume_from,
+        )
+
+    app = build()
+    quitting = threading.Event()
 
     def _handle_signal(_signum, _frame):
+        quitting.set()
         app.request_stop()
 
     signal.signal(signal.SIGINT, _handle_signal)
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, _handle_signal)
-    app.run_forever()
+    while not quitting.is_set():
+        app.run_forever()
+        if not app.restart_requested or quitting.is_set():
+            break
+        print("CrowFeed restarting...", flush=True)
+        app = build(resume_path(app.config))
     return 0
 
 

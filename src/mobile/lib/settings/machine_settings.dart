@@ -12,14 +12,33 @@ class MachineOption {
   final String label;
   final int min;
   final int max;
+
+  /// Stored on the machine in milliseconds and shown in seconds.
+  bool get isTime => key.endsWith('_ms');
+
+  /// The text shown for a stored [value].
+  String format(int value) {
+    if (!isTime) return '$value';
+    final seconds = (value / 1000).toStringAsFixed(3);
+    return seconds.replaceFirst(RegExp(r'\.?0+$'), '');
+  }
+
+  /// The stored value for typed [text], or null when it is not a number.
+  int? parse(String text) {
+    final typed = text.trim();
+    if (!isTime) return int.tryParse(typed);
+    final seconds = double.tryParse(typed.replaceAll(',', '.'));
+    if (seconds == null || !seconds.isFinite) return null;
+    return (seconds * 1000).round();
+  }
 }
 
 const timingOptions = [
-  MachineOption('spin_ms', 'Spin Time (ms)', 500, 30000),
-  MachineOption('column_stop_gap_ms', 'Column Stop Gap (ms)', 0, 10000),
-  MachineOption('result_pause_ms', 'Result Pause (ms)', 0, 30000),
-  MachineOption('win_highlight_ms', 'Win Highlight (ms)', 0, 60000),
-  MachineOption('win_popup_ms', 'Win Popup (ms)', 0, 60000),
+  MachineOption('spin_ms', 'Spin Time (s)', 500, 30000),
+  MachineOption('column_stop_gap_ms', 'Column Stop Gap (s)', 0, 10000),
+  MachineOption('result_pause_ms', 'Result Pause (s)', 0, 30000),
+  MachineOption('win_highlight_ms', 'Win Highlight (s)', 0, 60000),
+  MachineOption('win_popup_ms', 'Win Popup (s)', 0, 60000),
 ];
 
 /// These take effect the next time the machine starts.
@@ -27,10 +46,28 @@ const startupOptions = [
   MachineOption('starting_stock', 'Starting Stock', 1, 1000),
   MachineOption('display_width', 'Display Width', 640, 3840),
   MachineOption('display_height', 'Display Height', 400, 2160),
-  MachineOption('debounce_ms', 'Button Debounce (ms)', 0, 1000),
+  MachineOption('debounce_ms', 'Button Debounce (s)', 0, 1000),
 ];
 
 const machineOptions = [...timingOptions, ...startupOptions];
+
+/// Display sizes offered as (width, height).
+const displayResolutions = [
+  (640, 400),
+  (800, 480),
+  (800, 600),
+  (1024, 600),
+  (1024, 768),
+  (1280, 720),
+  (1280, 800),
+  (1280, 1024),
+  (1366, 768),
+  (1600, 900),
+  (1920, 1080),
+  (1920, 1200),
+  (2560, 1440),
+  (3840, 2160),
+];
 
 /// Operator settings stored on the machine.
 class MachineSettings {
@@ -164,6 +201,11 @@ Future<MachineSettings> saveMachineSettings(
 ) async {
   final json = await _send(machine, 'PUT', settings.toJson());
   return MachineSettings.fromJson(json);
+}
+
+/// Asks the machine to restart the game with `POST /restart`.
+Future<void> restartMachine(Uri machine) async {
+  await _send(machine, 'POST', null, '/restart');
 }
 
 Future<Map<String, dynamic>> _send(

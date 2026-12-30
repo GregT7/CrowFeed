@@ -308,6 +308,7 @@ def create_app(
     put_settings=None,
     mock=None,
     get_stock=None,
+    request_restart=None,
 ) -> Flask:
     """Serve these cameras and mic. shutdown_app() closes them."""
     hub = LiveHub(camera, mic, cameras=cameras)
@@ -456,8 +457,23 @@ def create_app(
             }
         )
 
+    restarting = threading.Event()
+
+    @app.route("/restart", methods=["POST"])
+    def restart():
+        if request_restart is None:
+            return jsonify({"ok": False, "error": "restart is not available"}), 503
+        response = jsonify({"ok": True, "status": "restarting"})
+        if not restarting.is_set():
+            restarting.set()
+            # Runs once the response has been written to the client.
+            response.call_on_close(request_restart)
+        return response
+
     @app.route("/settings", methods=["GET", "PUT", "POST"])
     def settings():
+        if restarting.is_set():
+            return jsonify({"ok": False, "error": "the game is restarting"}), 503
         if request.method == "GET":
             if get_settings is None:
                 return jsonify({"ok": False, "error": "settings are not available"}), 503

@@ -49,6 +49,7 @@ void main() {
       fieldLabeled('SSH Private Key'),
       'TEST-KEY-NOT-REAL',
     );
+    await tester.pump();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Settings saved.'), findsOneWidget);
@@ -136,9 +137,7 @@ void main() {
     expect(await loadDefaultView(), 'csi');
   });
 
-  testWidgets('machine timing, display, and mute can be saved', (
-    tester,
-  ) async {
+  testWidgets('machine timing, display, and mute can be saved', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -151,7 +150,12 @@ void main() {
       winDiagonal: false,
       totalRewardCutoff: 20,
       rollLimit: 10,
-      machine: {'spin_ms': 7000, 'display_width': 1024},
+      machine: {
+        'spin_ms': 7000,
+        'display_width': 1024,
+        'display_height': 600,
+        'debounce_ms': 50,
+      },
       mute: false,
     );
     MachineSettings? saved;
@@ -168,17 +172,28 @@ void main() {
     await tester.pumpAndSettle();
 
     final spin = find.byKey(const Key('input-spin_ms'));
+    final debounce = find.byKey(const Key('input-debounce_ms'));
+    expect(tester.widget<TextField>(spin).controller!.text, '7');
+    expect(tester.widget<TextField>(debounce).controller!.text, '0.05');
     await tester.ensureVisible(spin);
     await tester.enterText(spin, '100');
+    await tester.pump();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('Spin Time (ms) must be from 500 to 30000.'), findsOne);
+    expect(find.text('Spin Time (s) must be from 0.5 to 30.'), findsOne);
     expect(saved, isNull);
 
-    await tester.enterText(spin, '4000');
-    final width = find.byKey(const Key('input-display_width'));
-    await tester.ensureVisible(width);
-    await tester.enterText(width, '1280');
+    await tester.enterText(spin, '4');
+    await tester.ensureVisible(debounce);
+    await tester.enterText(debounce, '0.075');
+    expect(find.byKey(const Key('input-display_width')), findsNothing);
+    final resolution = find.text('1024x600');
+    await tester.ensureVisible(resolution);
+    await tester.pumpAndSettle();
+    await tester.tap(resolution);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1280x720').last);
+    await tester.pumpAndSettle();
     final mute = find.byKey(const Key('mute'));
     await tester.ensureVisible(mute);
     await tester.pumpAndSettle();
@@ -187,7 +202,12 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
-    expect(saved?.machine, {'spin_ms': 4000, 'display_width': 1280});
+    expect(saved?.machine, {
+      'spin_ms': 4000,
+      'display_width': 1280,
+      'display_height': 720,
+      'debounce_ms': 75,
+    });
     expect(saved?.mute, isTrue);
     expect(MachineSettings.fromJson(saved!.toJson()).machine['spin_ms'], 4000);
   });

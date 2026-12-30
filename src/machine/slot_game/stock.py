@@ -44,6 +44,17 @@ class Stock:
     def is_stopped(self) -> bool:
         return not self.can_start_round()
 
+    def restore(self, remaining: dict, total_rewards: int, starting_stock: Optional[int] = None) -> None:
+        """Put back servings saved before a restart.
+
+        A changed starting_stock shifts each saved count by the same amount.
+        """
+        shift = 0 if starting_stock is None else self.starting_stock - int(starting_stock)
+        for food in self.foods:
+            if food in remaining:
+                self._remaining[food] = max(0, int(remaining[food]) + shift)
+        self.total_rewards = max(0, int(total_rewards))
+
     def set_cutoff(self, cutoff: int) -> None:
         self.cutoff = int(cutoff)
 

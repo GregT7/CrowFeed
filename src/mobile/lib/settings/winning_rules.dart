@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme.dart';
+import 'setting_help.dart';
 
 enum WinRule { horizontal, vertical, diagonal }
 
@@ -14,6 +15,12 @@ const _names = {
   WinRule.horizontal: 'Horizontal',
   WinRule.vertical: 'Vertical',
   WinRule.diagonal: 'Diagonal',
+};
+
+const _help = {
+  WinRule.horizontal: SettingHelp.horizontal,
+  WinRule.vertical: SettingHelp.vertical,
+  WinRule.diagonal: SettingHelp.diagonal,
 };
 
 /// A 3x3 grid that draws each winning rule through its center.
@@ -61,6 +68,8 @@ class _WinningRulesState extends State<WinningRules>
     final foods = widget.foods.isEmpty ? const ['peanuts'] : widget.foods;
     return Column(
       children: [
+        const SettingLabel(SettingHelp.winningRules, text: 'Winning Lines'),
+        const SizedBox(height: 8),
         SizedBox(
           width: 180,
           height: 180,
@@ -112,15 +121,23 @@ class _WinningRulesState extends State<WinningRules>
             for (final rule in WinRule.values) ...[
               if (rule != WinRule.horizontal) const SizedBox(width: 6),
               Expanded(
-                child: PixelToggle(
-                  key: Key('rule-${rule.name}'),
-                  on: widget.enabled.contains(rule),
-                  color: _colors[rule]!,
-                  onTap: widget.onToggle == null ? null : () => _toggle(rule),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(_names[rule]!),
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PixelToggle(
+                      key: Key('rule-${rule.name}'),
+                      on: widget.enabled.contains(rule),
+                      color: _colors[rule]!,
+                      onTap: widget.onToggle == null
+                          ? null
+                          : () => _toggle(rule),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(_names[rule]!),
+                      ),
+                    ),
+                    Center(child: SettingInfo(_help[rule]!)),
+                  ],
                 ),
               ),
             ],
