@@ -316,6 +316,26 @@ def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
     return header + payload
 
 
+def make_live_server(host: str, port: int, app):
+    """Bind a threaded live-view server without a reverse-DNS lookup.
+
+    Werkzeug's make_server sets the server name with socket.getfqdn, which can
+    stall for about 35 seconds on macOS when that lookup times out.
+    """
+    import socketserver
+
+    from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
+
+    class LiveServer(ThreadedWSGIServer):
+        def server_bind(self):
+            socketserver.TCPServer.server_bind(self)
+            bind_host, bind_port = self.server_address[:2]
+            self.server_name = str(bind_host)
+            self.server_port = bind_port
+
+    return LiveServer(host, int(port), app, WSGIRequestHandler)
+
+
 def create_app(
     camera=None,
     mic=None,

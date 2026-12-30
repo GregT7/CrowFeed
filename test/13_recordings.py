@@ -277,13 +277,11 @@ def main() -> int:
     audio = None
 
     try:
-        from werkzeug.serving import make_server
-
         from mocks.audio import MockAudio
         from mocks.camera import MockCamera
         from mocks.display import MockDisplay
         from mocks.mic import MockMic
-        from live_view.server import create_app, shutdown_app
+        from live_view.server import create_app, make_live_server, shutdown_app
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -309,7 +307,7 @@ def main() -> int:
                 display=display,
                 audio=audio,
             )
-            server = make_server("127.0.0.1", port, app, threaded=True)
+            server = make_live_server("127.0.0.1", port, app)
             thread = threading.Thread(target=server.serve_forever, name="record-test", daemon=True)
             thread.start()
 

@@ -150,13 +150,13 @@ def main() -> int:
             check("stats temperature", latest["temperature_c"] == WINDOWS_TEMPERATURE_C, str(latest))
             check("stats memory", latest["free_memory_bytes"] == WINDOWS_FREE_MEMORY_BYTES, str(latest))
 
-        from werkzeug.serving import make_server
+        from live_view.server import make_live_server
 
         port = free_port()
         camera = MockCamera(width=160, height=120, fps=10)
         mic = MockMic(sample_rate=16000, chunk_ms=40)
         app = create_app(camera=camera, mic=mic, store=store)
-        server = make_server("127.0.0.1", port, app, threaded=True)
+        server = make_live_server("127.0.0.1", port, app)
         thread = threading.Thread(target=server.serve_forever, name="logs-flask-test", daemon=True)
         thread.start()
         base = f"http://127.0.0.1:{port}"

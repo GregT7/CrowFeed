@@ -169,11 +169,11 @@ def take_resume_state(path: Path) -> Optional[dict]:
 
 
 def _bind_server(host: str, port: int, app, attempts: int = 10):
-    from werkzeug.serving import make_server
+    from live_view.server import make_live_server
 
     for attempt in range(attempts):
         try:
-            return make_server(host, port, app, threaded=True)
+            return make_live_server(host, port, app)
         except (OSError, SystemExit):
             # werkzeug exits on a bind error; give a just-released port a moment.
             if attempt == attempts - 1:

@@ -63,17 +63,18 @@ def main() -> int:
     hub_closed = False
 
     try:
-        from werkzeug.serving import make_server
-
         from mocks.camera import MockCamera
         from mocks.mic import MockMic
-        from live_view.server import create_app, shutdown_app
+        from live_view.server import create_app, make_live_server, shutdown_app
 
         port = free_port()
         camera = MockCamera(width=160, height=120, fps=10)
         mic = MockMic(sample_rate=16000, chunk_ms=40)
         app = create_app(camera=camera, mic=mic)
-        server = make_server("127.0.0.1", port, app, threaded=True)
+        bind_started = time.time()
+        server = make_live_server("127.0.0.1", port, app)
+        if time.time() - bind_started > 5:
+            failures.append(f"live server bind took {time.time() - bind_started:.1f}s")
         thread = threading.Thread(target=server.serve_forever, name="flask-test", daemon=True)
         thread.start()
 
@@ -178,11 +179,9 @@ def main() -> int:
     extra_app = None
     extra_closed = False
     try:
-        from werkzeug.serving import make_server
-
         from mocks.camera import MockCamera
         from mocks.mic import MockMic
-        from live_view.server import create_app, shutdown_app
+        from live_view.server import create_app, make_live_server, shutdown_app
 
         extra_port = free_port()
         extra_cameras = [
@@ -200,7 +199,7 @@ def main() -> int:
         ]
         extra_mic = MockMic(sample_rate=16000, chunk_ms=40)
         extra_app = create_app(cameras=extra_cameras, mic=extra_mic)
-        extra_server = make_server("127.0.0.1", extra_port, extra_app, threaded=True)
+        extra_server = make_live_server("127.0.0.1", extra_port, extra_app)
         extra_thread = threading.Thread(
             target=extra_server.serve_forever, name="flask-cameras-test", daemon=True
         )

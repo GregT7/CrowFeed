@@ -86,13 +86,12 @@ def main() -> int:
     usb.close()
     overridden.close()
 
-    from werkzeug.serving import make_server
-    from live_view.server import create_app, shutdown_app
+    from live_view.server import create_app, make_live_server, shutdown_app
 
     port = free_port()
     live = MockCamera(width=80, height=60, camera_id="csi", name="CSI camera")
     app = create_app(camera=live, mic=MockMic(sample_rate=8000, chunk_ms=40))
-    server = make_server("127.0.0.1", port, app, threaded=True)
+    server = make_live_server("127.0.0.1", port, app)
     thread = threading.Thread(target=server.serve_forever, name="fps-test", daemon=True)
     thread.start()
     try:

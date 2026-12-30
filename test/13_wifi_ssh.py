@@ -80,11 +80,9 @@ def main() -> int:
             failures.append(f"{name}: {detail}" if detail else name)
 
     try:
-        from werkzeug.serving import make_server
-
         from mocks.camera import MockCamera
         from mocks.mic import MockMic
-        from live_view.server import create_app, shutdown_app
+        from live_view.server import create_app, make_live_server, shutdown_app
         from network.hotspot import apply_hotspot, public_status
         from network.ssh_access import add_authorized_key, looks_like_private_key
 
@@ -120,7 +118,7 @@ def main() -> int:
         camera = MockCamera(width=160, height=120, fps=10)
         mic = MockMic(sample_rate=16000, chunk_ms=40)
         app = create_app(camera=camera, mic=mic, mock=True)
-        server = make_server("127.0.0.1", port, app, threaded=True)
+        server = make_live_server("127.0.0.1", port, app)
         thread = threading.Thread(target=server.serve_forever, name="wifi-ssh-test", daemon=True)
         thread.start()
         base = f"http://127.0.0.1:{port}"

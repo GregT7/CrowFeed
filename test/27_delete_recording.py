@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 sys.path.insert(0, str(ROOT / "test"))
 
-from live_view.server import create_app, shutdown_app  # noqa: E402
+from live_view.server import create_app, make_live_server, shutdown_app  # noqa: E402
 from mocks.camera import MockCamera  # noqa: E402
 from mocks.mic import MockMic  # noqa: E402
 
@@ -77,13 +77,11 @@ def main() -> int:
         try:
             import threading
 
-            from werkzeug.serving import make_server
-
             port = free_port()
             flask_app = create_app(
                 camera=camera, mic=mic, recordings_dir=recordings
             )
-            server = make_server("127.0.0.1", port, flask_app, threaded=True)
+            server = make_live_server("127.0.0.1", port, flask_app)
             thread = threading.Thread(
                 target=server.serve_forever, name="delete-flask", daemon=True
             )

@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "test"))
 
 from config import load_config  # noqa: E402
 from live_view.parts import PARTS  # noqa: E402
-from live_view.server import create_app, shutdown_app  # noqa: E402
+from live_view.server import create_app, make_live_server, shutdown_app  # noqa: E402
 from main import CrowFeedApp  # noqa: E402
 from mocks.camera import MockCamera  # noqa: E402
 from mocks.mic import MockMic  # noqa: E402
@@ -132,11 +132,11 @@ def main() -> int:
     try:
         import threading
 
-        from werkzeug.serving import make_server
+        from live_view.server import make_live_server
 
         port = free_port()
         flask_app = create_app(camera=camera, mic=mic)
-        server = make_server("127.0.0.1", port, flask_app, threaded=True)
+        server = make_live_server("127.0.0.1", port, flask_app)
         thread = threading.Thread(target=server.serve_forever, name="health-flask", daemon=True)
         thread.start()
         base = f"http://127.0.0.1:{port}"
