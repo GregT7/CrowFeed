@@ -9,7 +9,7 @@ from pathlib import Path
 
 from config import REPO_ROOT
 
-PARTS = ("display", "speaker", "button", "camera", "mic", "servo")
+PARTS = ("display", "speaker", "button", "camera", "mic", "servo", "pi")
 PART_ALIASES = {
     "audio": "speaker",
     "speaker": "speaker",
@@ -19,6 +19,9 @@ PART_ALIASES = {
     "mic": "mic",
     "microphone": "mic",
     "servo": "servo",
+    "pi": "pi",
+    "raspberry": "pi",
+    "raspberry pi": "pi",
 }
 
 _WRITE_LOCK = threading.Lock()

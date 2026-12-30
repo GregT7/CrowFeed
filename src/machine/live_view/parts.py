@@ -7,7 +7,7 @@ screen, or move the servo.
 
 from __future__ import annotations
 
-PARTS = ("display", "speaker", "button", "camera", "mic", "servo")
+PARTS = ("display", "speaker", "button", "camera", "mic", "servo", "pi")
 
 _BUSY_MARKERS = (
     "busy",
@@ -29,6 +29,7 @@ def check_parts(hub, hardware=None) -> dict:
         _guard("camera", lambda: _check_camera(hub)),
         _guard("mic", lambda: _check_mic(hub)),
         _guard("servo", lambda: _check_servo(devices)),
+        _guard("pi", _check_pi),
     ]
     return {"ok": all(item["ok"] for item in parts), "parts": parts}
 
@@ -159,3 +160,18 @@ def _check_servo(hardware) -> dict:
     if raw is not None:
         return _result("servo", True, "PWM open")
     return _result("servo", True, "servo ready")
+
+
+def _check_pi() -> dict:
+    from store.stats import read_stats
+
+    sample = read_stats()
+    host = sample.get("hostname") or "pi"
+    temp = sample.get("temperature_c")
+    memory = sample.get("free_memory_bytes")
+    bits = [str(host)]
+    if isinstance(temp, (int, float)):
+        bits.append(f"{temp:.1f} C")
+    if isinstance(memory, (int, float)):
+        bits.append(f"{int(memory / (1024 * 1024))} MB free")
+    return _result("pi", True, ", ".join(bits))

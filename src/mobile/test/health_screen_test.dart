@@ -2,6 +2,7 @@ import 'package:crowfeed/cache.dart';
 import 'package:crowfeed/health/health_screen.dart';
 import 'package:crowfeed/health/parts_health.dart';
 import 'package:crowfeed/live_view/machine_address.dart';
+import 'package:crowfeed/logs/logs_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -99,21 +100,24 @@ void main() {
     expect(find.byIcon(Icons.cancel), findsNothing);
   });
 
-  testWidgets('tapping a health icon filters logs for that part', (
+  testWidgets('tapping a part stays on Health and loads that part logs', (
     tester,
   ) async {
     await saveMachineAddress('10.0.0.5');
     String? filtered;
+    final logs = _FakeLogs();
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
         home: HealthScreen(
+          logsClient: logs,
           loadParts: (machine) async {
             return const PartsReport(
               ok: true,
               parts: [
+                PartHealth(name: 'pi', ok: true, detail: 'crowfeed, 42.0 C'),
                 PartHealth(name: 'camera', ok: true, detail: 'camera working'),
                 PartHealth(name: 'mic', ok: true, detail: 'mic working'),
               ],
@@ -125,9 +129,42 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('Raspberry Pi'), findsOneWidget);
     expect(find.text('Tap a part to see its logs.'), findsOneWidget);
     await tester.tap(find.byKey(const Key('health-camera')));
     await tester.pumpAndSettle();
-    expect(filtered, 'camera');
+    expect(filtered, isNull);
+    expect(find.byKey(const Key('health-logs-camera')), findsOneWidget);
+    expect(find.textContaining('Health Check'), findsNWidgets(5));
+    expect(logs.lastLimit, '5');
+
+    await tester.tap(find.byKey(const Key('health-expand-camera')));
+    await tester.pumpAndSettle();
+    expect(logs.lastLimit, '15');
+    expect(find.textContaining('Health Check'), findsNWidgets(8));
   });
+}
+
+class _FakeLogs extends LogsClient {
+  _FakeLogs();
+
+  String? lastLimit;
+
+  @override
+  Future<List<LogEvent>> fetchLogs(Uri machine, LogQuery query) async {
+    lastLimit = query.limit;
+    final count = int.parse(query.limit);
+    return [
+      for (var i = 0; i < count && i < 8; i++)
+        LogEvent.fromJson({
+          'timestamp': '2026-12-29T00:00:00+00:00',
+          'event_type': 'health_check',
+          'part': query.part,
+          'detail': 'camera working $i',
+        }),
+    ];
+  }
+
+  @override
+  void close() {}
 }

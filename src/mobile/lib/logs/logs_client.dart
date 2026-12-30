@@ -5,7 +5,15 @@ import 'dart:io';
 import '../format.dart';
 
 /// Machine parts the logs can be filtered by.
-const machineParts = ['display', 'speaker', 'button', 'camera', 'mic', 'servo'];
+const machineParts = [
+  'display',
+  'speaker',
+  'button',
+  'camera',
+  'mic',
+  'servo',
+  'pi',
+];
 
 /// One event from GET /logs.
 class LogEvent {
