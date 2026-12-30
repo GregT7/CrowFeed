@@ -19,6 +19,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     var logs = [...?seed];
+    var notes = <String, String>{};
     await tester.pumpWidget(
       MaterialApp(
         theme: pixelTheme(),
@@ -26,6 +27,8 @@ void main() {
           now: () => now,
           loadLogs: () async => logs,
           saveLogs: (next) async => logs = [...next],
+          loadNotes: () async => notes,
+          saveNotes: (next) async => notes = {...next},
         ),
       ),
     );
@@ -115,6 +118,65 @@ void main() {
     expect(find.text('Success: 0%    Fail: 100%'), findsOneWidget);
   });
 
+  testWidgets('month change updates the grid and stats', (tester) async {
+    await open(
+      tester,
+      seed: [
+        FeedLog(id: 'nov', at: DateTime(2026, 11, 4, 9), success: true),
+      ],
+    );
+    expect(find.text('December 2026'), findsOneWidget);
+    expect(find.text('Days Fed: 0 / 30'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous Month'));
+    await tester.pumpAndSettle();
+    expect(find.text('November 2026'), findsOneWidget);
+    expect(find.byKey(const Key('day-2026-11-4')), findsOneWidget);
+    expect(find.byKey(const Key('today')), findsNothing);
+    expect(find.text('Days Fed: 1 / 30'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next Month'));
+    await tester.pumpAndSettle();
+    expect(find.text('December 2026'), findsOneWidget);
+    expect(find.byKey(const Key('today')), findsOneWidget);
+  });
+
+  testWidgets('a day note saves and reloads', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var logs = <FeedLog>[];
+    var notes = <String, String>{};
+    Future<void> show() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: pixelTheme(),
+          home: DaysScreen(
+            now: () => now,
+            loadLogs: () async => logs,
+            saveLogs: (next) async => logs = [...next],
+            loadNotes: () async => notes,
+            saveNotes: (next) async => notes = {...next},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show();
+    await tester.tap(find.byKey(const Key('day-2026-12-30')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('day-note')), 'first tray day');
+    await tester.tap(find.byKey(const Key('save-day-note')));
+    await tester.pumpAndSettle();
+    expect(notes['2026-12-30'], 'first tray day');
+
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await show();
+    await tester.tap(find.byKey(const Key('day-2026-12-30')));
+    await tester.pumpAndSettle();
+    expect(find.text('first tray day'), findsOneWidget);
+  });
+
   testWidgets('logs persist on the phone', (tester) async {
     await saveFeedLogs([
       FeedLog(
@@ -127,5 +189,11 @@ void main() {
     final loaded = await loadFeedLogs();
     expect(loaded.single.note, 'kept');
     expect(loaded.single.success, isTrue);
+  });
+
+  testWidgets('day notes persist on the phone', (tester) async {
+    await saveDayNotes({'2026-12-30': 'kept note'});
+    final loaded = await loadDayNotes();
+    expect(loaded['2026-12-30'], 'kept note');
   });
 }

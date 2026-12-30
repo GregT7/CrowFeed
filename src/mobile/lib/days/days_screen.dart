@@ -11,11 +11,15 @@ class DaysScreen extends StatefulWidget {
     super.key,
     this.loadLogs = loadFeedLogs,
     this.saveLogs = saveFeedLogs,
+    this.loadNotes = loadDayNotes,
+    this.saveNotes = saveDayNotes,
     this.now,
   });
 
   final Future<List<FeedLog>> Function() loadLogs;
   final Future<void> Function(List<FeedLog> logs) saveLogs;
+  final Future<Map<String, String>> Function() loadNotes;
+  final Future<void> Function(Map<String, String> notes) saveNotes;
   final DateTime Function()? now;
 
   @override
@@ -24,6 +28,7 @@ class DaysScreen extends StatefulWidget {
 
 class _DaysScreenState extends State<DaysScreen> {
   List<FeedLog> _logs = [];
+  Map<String, String> _notes = {};
   late DateTime _month;
   bool _loading = true;
 
@@ -39,9 +44,11 @@ class _DaysScreenState extends State<DaysScreen> {
 
   Future<void> _reload() async {
     final logs = await widget.loadLogs();
+    final notes = await widget.loadNotes();
     if (!mounted) return;
     setState(() {
       _logs = [...logs]..sort((a, b) => a.at.compareTo(b.at));
+      _notes = {...notes};
       _loading = false;
     });
   }
@@ -65,8 +72,10 @@ class _DaysScreenState extends State<DaysScreen> {
             for (final log in _logs)
               if (log.day == day) log,
           ],
+          note: _notes[dayKey(day)] ?? '',
           onAdd: () => _editLog(day),
           onEdit: (log) => _editLog(day, existing: log),
+          onNote: (note) => _saveNote(day, note),
         );
       },
     );
@@ -87,6 +96,19 @@ class _DaysScreenState extends State<DaysScreen> {
     if (!mounted) return;
     Navigator.of(context).pop();
     await _openDay(day);
+  }
+
+  Future<void> _saveNote(DateTime day, String note) async {
+    final next = {..._notes};
+    final key = dayKey(day);
+    if (note.trim().isEmpty) {
+      next.remove(key);
+    } else {
+      next[key] = note.trim();
+    }
+    await widget.saveNotes(next);
+    if (!mounted) return;
+    setState(() => _notes = next);
   }
 
   @override
@@ -229,18 +251,41 @@ class _DaysScreenState extends State<DaysScreen> {
   }
 }
 
-class _DaySheet extends StatelessWidget {
+class _DaySheet extends StatefulWidget {
   const _DaySheet({
     required this.day,
     required this.logs,
+    required this.note,
     required this.onAdd,
     required this.onEdit,
+    required this.onNote,
   });
 
   final DateTime day;
   final List<FeedLog> logs;
+  final String note;
   final VoidCallback onAdd;
   final ValueChanged<FeedLog> onEdit;
+  final ValueChanged<String> onNote;
+
+  @override
+  State<_DaySheet> createState() => _DaySheetState();
+}
+
+class _DaySheetState extends State<_DaySheet> {
+  late final TextEditingController _note;
+
+  @override
+  void initState() {
+    super.initState();
+    _note = TextEditingController(text: widget.note);
+  }
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -256,14 +301,28 @@ class _DaySheet extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '${day.month}/${day.day}/${day.year}',
+            '${widget.day.month}/${widget.day.day}/${widget.day.year}',
             style: const TextStyle(fontSize: 22),
           ),
           const SizedBox(height: 8),
-          if (logs.isEmpty)
+          TextField(
+            key: const Key('day-note'),
+            controller: _note,
+            decoration: const InputDecoration(labelText: 'Day Note'),
+            minLines: 1,
+            maxLines: 3,
+          ),
+          const SizedBox(height: 8),
+          FilledButton(
+            key: const Key('save-day-note'),
+            onPressed: () => widget.onNote(_note.text),
+            child: const Text('Save Note'),
+          ),
+          const SizedBox(height: 8),
+          if (widget.logs.isEmpty)
             const Text('No logs for this day.')
           else
-            for (final log in logs)
+            for (final log in widget.logs)
               ListTile(
                 key: Key('log-${log.id}'),
                 contentPadding: EdgeInsets.zero,
@@ -274,12 +333,12 @@ class _DaySheet extends StatelessWidget {
                     if (log.note.isNotEmpty) log.note,
                   ].join(' · '),
                 ),
-                onTap: () => onEdit(log),
+                onTap: () => widget.onEdit(log),
               ),
           const SizedBox(height: 8),
           FilledButton(
             key: const Key('add-log'),
-            onPressed: onAdd,
+            onPressed: widget.onAdd,
             child: const Text('Add Log'),
           ),
         ],

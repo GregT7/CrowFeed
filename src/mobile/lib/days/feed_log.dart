@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _logsKey = 'feed_logs';
+const _notesKey = 'day_notes';
 
 /// One operator feeding mark stored on the phone.
 class FeedLog {
@@ -66,6 +67,31 @@ Future<void> saveFeedLogs(List<FeedLog> logs) async {
     _logsKey,
     jsonEncode([for (final log in logs) log.toJson()]),
   );
+}
+
+String dayKey(DateTime day) =>
+    '${day.year.toString().padLeft(4, '0')}-'
+    '${day.month.toString().padLeft(2, '0')}-'
+    '${day.day.toString().padLeft(2, '0')}';
+
+/// Reads whole-day notes saved on this phone.
+Future<Map<String, String>> loadDayNotes() async {
+  final prefs = SharedPreferencesAsync();
+  final raw = await prefs.getString(_notesKey);
+  if (raw == null || raw.isEmpty) return {};
+  final decoded = jsonDecode(raw);
+  if (decoded is! Map) return {};
+  return {
+    for (final entry in decoded.entries)
+      if (entry.key is String && entry.value is String)
+        entry.key as String: entry.value as String,
+  };
+}
+
+/// Writes whole-day notes so Days still works when the machine is off.
+Future<void> saveDayNotes(Map<String, String> notes) async {
+  final prefs = SharedPreferencesAsync();
+  await prefs.setString(_notesKey, jsonEncode(notes));
 }
 
 /// Month totals from the logs shown on Days.
