@@ -175,6 +175,10 @@ class LogsClient {
     ];
   }
 
+  Future<Map<String, dynamic>> fetchSession(Uri machine) {
+    return _getJson(machine.replace(path: '/session'));
+  }
+
   Future<LogStats> fetchStats(Uri machine) async {
     final payload = await _getJson(machine.replace(path: '/logs/stats'));
     return LogStats.fromJson(payload);

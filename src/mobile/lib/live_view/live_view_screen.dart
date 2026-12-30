@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../cache.dart';
 import '../format.dart';
+import '../logs/logs_client.dart';
 import '../recordings/recordings_client.dart';
 import '../recordings/recordings_screen.dart';
 import '../settings/machine_settings.dart';
@@ -68,6 +69,7 @@ class LiveViewScreen extends StatefulWidget {
     this.client,
     this.connection,
     this.feedNow = feedMachine,
+    this.logsClient,
   });
 
   /// Loads the machine camera list. Tests can pass a stub.
@@ -81,6 +83,9 @@ class LiveViewScreen extends StatefulWidget {
 
   /// Drops one serving of the chosen food. Tests can pass a stub.
   final Future<void> Function(Uri machine, String food) feedNow;
+
+  /// Live logs and session stats. Tests can pass a stub.
+  final LogsClient? logsClient;
 
   @override
   State<LiveViewScreen> createState() => _LiveViewScreenState();
@@ -112,6 +117,13 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   String? _recordError;
   bool _feeding = false;
   Timer? _feedLock;
+  LogsClient? _logs;
+  bool _ownsLogs = false;
+  bool _logsOpen = false;
+  StreamSubscription<LogSnapshot>? _logWatch;
+  Timer? _sessionTick;
+  List<LogEvent> _liveEvents = const [];
+  Map<String, dynamic> _sessionStats = const {};
   String _feedFood = 'peanuts';
   bool _pickingFood = false;
   String? _feedError;
@@ -130,6 +142,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
         if (_link.machine != null) {
           _stream();
           _refreshRecording(force: true);
+          _openLogs(_link.machine!);
         }
       },
     );
@@ -144,6 +157,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     if (machine != null) {
       _stream();
       _openRecorder(machine);
+      _openLogs(machine);
     } else if (!_link.left && machineUri(saved) != null) {
       _connect();
     }
@@ -154,6 +168,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     _disconnect();
     _feedLock?.cancel();
     _closeRecorder();
+    _closeLogs();
     _lifecycle.dispose();
     _address.dispose();
     super.dispose();
@@ -193,6 +208,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       });
       _stream();
       _openRecorder(machine);
+      _openLogs(machine);
     } on Exception {
       if (!mounted || gen != _connectGen) return;
       setState(() {
@@ -207,6 +223,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   void _back() {
     _disconnect();
     _closeRecorder();
+    _closeLogs();
     setState(() {
       _link
         ..machine = null
@@ -285,6 +302,61 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       _ownsRecordClient = true;
     }
     _refreshRecording();
+  }
+
+  void _openLogs(Uri machine) {
+    _closeLogs();
+    if (widget.logsClient != null) {
+      _logs = widget.logsClient;
+      _ownsLogs = false;
+    } else {
+      _logs = LogsClient();
+      _ownsLogs = true;
+    }
+    _refreshSession(machine);
+    _logWatch = _logs!.watchLogs(machine, const LogQuery(limit: '20')).listen((
+      snapshot,
+    ) {
+      if (!mounted) return;
+      setState(() => _liveEvents = snapshot.events);
+    }, onError: (_) {});
+  }
+
+  void _toggleLogs() {
+    setState(() => _logsOpen = !_logsOpen);
+    _sessionTick?.cancel();
+    _sessionTick = null;
+    if (_logsOpen && _link.machine != null) {
+      _refreshSession(_link.machine!);
+      _sessionTick = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (_link.machine != null) _refreshSession(_link.machine!);
+      });
+    }
+  }
+
+  void _closeLogs() {
+    _logWatch?.cancel();
+    _logWatch = null;
+    _sessionTick?.cancel();
+    _sessionTick = null;
+    if (_ownsLogs) _logs?.close();
+    _logs = null;
+    _ownsLogs = false;
+    _logsOpen = false;
+    _liveEvents = const [];
+    _sessionStats = const {};
+  }
+
+  Future<void> _refreshSession(Uri machine) async {
+    final logs = _logs;
+    if (logs == null) return;
+    try {
+      final session = await logs.fetchSession(machine);
+      if (!mounted || _logs != logs) return;
+      setState(() => _sessionStats = session);
+    } on Exception {
+      // The overlay can stay empty until the machine answers.
+    }
   }
 
   void _closeRecorder() {
@@ -529,10 +601,17 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                           ? null
                           : () => setState(() => _pickingFood = true),
                     ),
+                    const SizedBox(height: 10),
+                    _control(
+                      tooltip: _logsOpen ? 'Hide Logs' : 'Show Logs',
+                      icon: Icons.list_alt,
+                      onPressed: _toggleLogs,
+                    ),
                   ],
                 ),
               ),
             ),
+            if (_logsOpen) _logsOverlay(),
             if (_picking) _picker(machine, others),
             if (_pickingFood) _foodPicker(),
           ],
@@ -558,6 +637,55 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
         fixedSize: const Size(52, 52),
         shape: const RoundedRectangleBorder(
           side: BorderSide(color: Pixel.gold, width: 2),
+        ),
+      ),
+    );
+  }
+
+  Widget _logsOverlay() {
+    final foods = _sessionStats['feed_now_by_food'];
+    final byFood = foods is Map ? foods : const {};
+    final seconds = (_sessionStats['session_seconds'] as num?)?.toInt() ?? 0;
+    final clock =
+        '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Container(
+        key: const Key('live-logs'),
+        width: 280,
+        margin: const EdgeInsets.fromLTRB(72, 12, 12, 12),
+        color: Pixel.ink.withValues(alpha: 0.78),
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Session ${_sessionStats['session_number'] ?? '—'}'),
+            Text('Session Time: $clock'),
+            Text('Feed Now: ${_sessionStats['feed_now_total'] ?? 0}'),
+            Text(
+              'Peanuts: ${byFood['peanuts'] ?? 0}  '
+              'Blueberries: ${byFood['blueberries'] ?? 0}',
+            ),
+            Text(
+              'Grapes: ${byFood['grapes'] ?? 0}  '
+              'Mealworms: ${byFood['mealworms'] ?? 0}',
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final event in _liveEvents)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        '${titleCase(event.eventType)}'
+                        '${event.details.isEmpty ? '' : ' · ${event.details}'}',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

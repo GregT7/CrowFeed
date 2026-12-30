@@ -662,6 +662,73 @@ def create_app(
             "model": sample.get("model"),
         }
 
+    def _session_snapshot():
+        store = app.config.get("CROWFEED_STORE")
+
+        def _events(event_type=None, since=None):
+            if store is not None:
+                return store.query_events(
+                    event_type=event_type, since=since, limit=1000
+                )
+            if app.config.get("CROWFEED_LOG_PATH") is not None:
+                events = query_events(
+                    app.config.get("CROWFEED_LOG_PATH"), limit=1000
+                )
+                if event_type:
+                    events = [
+                        event
+                        for event in events
+                        if event.get("event_type") == event_type
+                    ]
+                if since:
+                    events = [
+                        event
+                        for event in events
+                        if str(event.get("timestamp") or "") >= str(since)
+                    ]
+                return events
+            return []
+
+        starts = _events("session_start")
+        latest = starts[0] if starts else None
+        started = (latest or {}).get("timestamp")
+        foods = {"peanuts": 0, "blueberries": 0, "grapes": 0, "mealworms": 0}
+        total = 0
+        for event in _events("feed_now", since=started):
+            extras = event.get("extras") if isinstance(event.get("extras"), dict) else {}
+            food = event.get("food") or extras.get("food")
+            dispensed = event.get("foods_dispensed") or []
+            if not food and dispensed:
+                food = dispensed[0]
+            if event.get("empty") or extras.get("empty"):
+                continue
+            total += 1
+            if food in foods:
+                foods[food] += 1
+        elapsed = 0.0
+        if started:
+            try:
+                from datetime import datetime, timezone
+
+                stamp = datetime.fromisoformat(str(started).replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=timezone.utc)
+                elapsed = max(0.0, (datetime.now(timezone.utc) - stamp).total_seconds())
+            except ValueError:
+                elapsed = 0.0
+        return {
+            "ok": True,
+            "session_number": len(starts),
+            "session_started": started,
+            "session_seconds": elapsed,
+            "feed_now_total": total,
+            "feed_now_by_food": foods,
+        }
+
+    @app.route("/session")
+    def session():
+        return jsonify(_session_snapshot())
+
     @app.route("/logs")
     def logs():
         parsed, error = _parse_log_query()

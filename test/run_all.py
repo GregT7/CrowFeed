@@ -40,6 +40,7 @@ TESTS = [
     "23_realtime_video.py",
     "24_training_screens.py",
     "25_feed_lock.py",
+    "26_live_session.py",
 ]
 
 
