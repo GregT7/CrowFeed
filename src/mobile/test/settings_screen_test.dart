@@ -256,6 +256,52 @@ void main() {
     expect(saves.single.mode, 'custom');
   });
 
+  testWidgets('shrinking foods clamps cutoff so Save still works', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await saveMachineAddress('10.0.0.5');
+    MachineSettings? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: pixelTheme(),
+        home: SettingsScreen(
+          loadSettings: (_) async =>
+              _start.copyWith(totalRewardCutoff: 40, foods: knownFoods),
+          saveSettings: (_, settings) async => saved = settings,
+          loadStock: (_) async => const MachineStock(
+            stock: {
+              'peanuts': 10,
+              'blueberries': 10,
+              'grapes': 10,
+              'mealworms': 10,
+            },
+            startingStock: 10,
+            totalRewards: 0,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await press(tester, find.text('Custom').first);
+    await tester.tap(find.text('Button Pay').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('input-Reward Cutoff')))
+          .controller!
+          .text,
+      '10',
+    );
+    await press(tester, find.text('Save'));
+    expect(find.textContaining('Reward Cutoff must be'), findsNothing);
+    expect(saved?.foods, ['peanuts']);
+    expect(saved?.totalRewardCutoff, 10);
+    expect(find.text('Settings saved.'), findsOneWidget);
+  });
+
   testWidgets('one food can stay selected and saved', (tester) async {
     await open(tester);
     for (final food in ['blueberries', 'grapes', 'mealworms']) {

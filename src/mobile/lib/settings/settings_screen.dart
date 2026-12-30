@@ -275,7 +275,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       for (final food in knownFoods) {
         _stockFields[food]!.text = '${stock.of(food)}';
       }
-      setState(() => _stock = stock);
+      setState(() {
+        _stock = stock;
+        _clampLimits();
+      });
     } catch (_) {
       // Older machines have no /stock; the sliders keep a fixed range.
     }
@@ -325,11 +328,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final value = next.machine[option.key];
       if (value != null) _options[option.key]!.text = option.format(value);
     }
-    setState(() => _settings = next);
+    setState(() {
+      _settings = next;
+      _clampLimits();
+    });
   }
 
   void _edit(MachineSettings next) {
     setState(() => _settings = next.copyWith(mode: matchMode(next)));
+  }
+
+  /// Keep cutoff and roll limit inside the stock left for the selected foods.
+  void _clampLimits() {
+    final settings = _settings;
+    if (settings == null || _stock == null) return;
+    final cutoffMax = _cutoffMax(settings);
+    final rollsMax = _rollsMax(settings);
+    var cutoff =
+        int.tryParse(_cutoff.text.trim()) ?? settings.totalRewardCutoff;
+    var rolls = int.tryParse(_rolls.text.trim()) ?? settings.rollLimit;
+    if (cutoff > cutoffMax) cutoff = cutoffMax;
+    if (rolls > rollsMax) rolls = rollsMax;
+    if (cutoff < 1) cutoff = 1;
+    if (rolls < 1) rolls = 1;
+    _cutoff.text = '$cutoff';
+    _rolls.text = '$rolls';
+    final next = settings.copyWith(totalRewardCutoff: cutoff, rollLimit: rolls);
+    _settings = next.copyWith(mode: matchMode(_withForm(next)));
   }
 
   int _cutoffMax(MachineSettings settings) {
@@ -598,7 +623,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             : current.foods.contains(known))
           known,
     ];
-    _edit(current.copyWith(foods: foods));
+    setState(() {
+      _settings = current.copyWith(foods: foods);
+      _clampLimits();
+    });
   }
 
   void _toggleRule(WinRule rule, bool on) {
