@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../cache.dart';
 import '../live_view/sound_player.dart';
+import '../theme.dart';
 import 'recording_media.dart';
 import 'recordings_client.dart';
 
@@ -256,7 +257,10 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   Widget build(BuildContext context) {
     final info = _info;
     return Scaffold(
-      appBar: AppBar(title: Text('Play ${widget.folder}')),
+      appBar: AppBar(
+        flexibleSpace: const WoodBar(),
+        title: Text('Play ${widget.folder}'),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -284,7 +288,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
             onPressed: _busy || info == null || (!info.hasVideo && _wav == null)
                 ? null
                 : _toggle,
-            icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
+            icon: PixelIcon(_playing ? Icons.pause : Icons.play_arrow),
             label: Text(_playing ? 'Pause' : 'Play'),
           ),
         ],

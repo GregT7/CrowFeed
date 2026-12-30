@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'theme.dart';
+
 /// A title and a note on what the screen will do. Goes away once every screen is built.
 class PlaceholderScreen extends StatelessWidget {
   const PlaceholderScreen({super.key, required this.title, required this.plan});
@@ -11,7 +13,10 @@ class PlaceholderScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(
+        flexibleSpace: const WoodBar(),
+        title: Text(title),
+      ),
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),

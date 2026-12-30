@@ -361,12 +361,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final settings = _settings;
     return Scaffold(
       appBar: AppBar(
+        flexibleSpace: const WoodBar(),
         title: const Text('Settings'),
         actions: [
           IconButton(
             tooltip: 'Reload',
             onPressed: _loading || _saving ? null : _reload,
-            icon: const Icon(Icons.refresh),
+            icon: const PixelIcon(Icons.refresh),
           ),
         ],
       ),
@@ -396,10 +397,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
       bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          color: Pixel.woodDark,
-          border: Border(top: BorderSide(color: Pixel.gold, width: 3)),
-        ),
+        decoration: const WoodDecoration(frame: Pixel.gold, width: 3),
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -689,6 +687,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return PixelPanel(
       title: 'Live View',
       child: DropdownButtonFormField<String>(
+        icon: const PixelIcon(Icons.arrow_drop_down),
+        borderRadius: BorderRadius.zero,
         key: ValueKey('default-view:$_defaultView'),
         initialValue: _defaultView,
         isExpanded: true,
@@ -728,7 +728,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               helperText: 'Stored on this phone. At least 8 characters.',
               suffixIcon: IconButton(
                 tooltip: _hidePassword ? 'Show Password' : 'Hide Password',
-                icon: Icon(
+                icon: PixelIcon(
                   _hidePassword ? Icons.visibility : Icons.visibility_off,
                 ),
                 onPressed: () => setState(() => _hidePassword = !_hidePassword),
@@ -748,7 +748,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               helperText: 'Paste a new operator key. It stays on this phone.',
               suffixIcon: IconButton(
                 tooltip: _hideSshKey ? 'Show Key' : 'Hide Key',
-                icon: Icon(
+                icon: PixelIcon(
                   _hideSshKey ? Icons.visibility : Icons.visibility_off,
                 ),
                 onPressed: () => setState(() => _hideSshKey = !_hideSshKey),
@@ -765,7 +765,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       TerminalScreen(privateKey: _sshKey.text),
                 ),
               ),
-              icon: const Icon(Icons.terminal),
+              icon: const PixelIcon(Icons.terminal),
               label: const Text('Open SSH Terminal'),
             ),
           ),

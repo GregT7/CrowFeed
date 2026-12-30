@@ -309,7 +309,10 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
 
   Widget _connectScreen() {
     return Scaffold(
-      appBar: AppBar(title: const Text('Live View')),
+      appBar: AppBar(
+        flexibleSpace: const WoodBar(),
+        title: const Text('Live View'),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -345,7 +348,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   onPressed: _connecting ? null : _connect,
-                  icon: const Icon(Icons.play_arrow),
+                  icon: const PixelIcon(Icons.play_arrow),
                   label: Text(_connecting ? 'Connecting...' : 'Connect'),
                 ),
               ],
@@ -369,9 +372,10 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
+        flexibleSpace: const WoodBar(),
         leading: IconButton(
           tooltip: 'Back',
-          icon: const Icon(Icons.arrow_back),
+          icon: const PixelIcon(Icons.arrow_back),
           onPressed: _back,
         ),
         title: Column(
@@ -466,7 +470,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
-      icon: Icon(icon),
+      icon: PixelIcon(icon),
       style: IconButton.styleFrom(
         backgroundColor: Pixel.ink.withValues(alpha: 0.85),
         foregroundColor: color,
@@ -506,9 +510,8 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                       onTap: () => _selectView(view.id),
                       child: Container(
                         constraints: const BoxConstraints(maxWidth: 360),
-                        decoration: BoxDecoration(
-                          color: Pixel.woodDark,
-                          border: Border.all(color: Pixel.gold, width: 3),
+                        decoration: WoodDecoration(
+                          frame: Pixel.accentFor(view.label),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,

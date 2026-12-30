@@ -244,12 +244,13 @@ class _LogsScreenState extends State<LogsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        flexibleSpace: const WoodBar(),
         title: const Text('Logs'),
         actions: [
           IconButton(
             tooltip: 'Refresh',
             onPressed: _loading ? null : _reload,
-            icon: const Icon(Icons.refresh),
+            icon: const PixelIcon(Icons.refresh),
           ),
         ],
       ),
@@ -282,10 +283,7 @@ class _LogsScreenState extends State<LogsScreen> {
     final stats = _stats;
     return Container(
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Pixel.woodDark,
-        border: Border.all(color: Pixel.gold, width: 2),
-      ),
+      decoration: const WoodDecoration(frame: Pixel.teal, width: 3),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -314,6 +312,8 @@ class _LogsScreenState extends State<LogsScreen> {
     required ValueChanged<T> onChanged,
   }) {
     return DropdownButtonFormField<T>(
+      icon: const PixelIcon(Icons.arrow_drop_down),
+      borderRadius: BorderRadius.zero,
       key: ValueKey('$label:$value'),
       initialValue: value,
       isExpanded: true,
@@ -342,7 +342,7 @@ class _LogsScreenState extends State<LogsScreen> {
       child: InputDecorator(
         decoration: InputDecoration(
           labelText: label,
-          suffixIcon: const Icon(Icons.calendar_month),
+          suffixIcon: const PixelIcon(Icons.calendar_month),
         ),
         child: Text(
           value == null ? 'Pick Date and Time' : formatDateTime(value),
@@ -395,7 +395,7 @@ class _LogsScreenState extends State<LogsScreen> {
           controller: _text,
           decoration: const InputDecoration(
             labelText: 'Search Logs',
-            prefixIcon: Icon(Icons.search),
+            prefixIcon: PixelIcon(Icons.search),
           ),
           onSubmitted: (_) => _reload(),
         ),
@@ -498,7 +498,7 @@ class _LogsScreenState extends State<LogsScreen> {
           row(
             const ['Time', 'Event', 'Part', 'Details'],
             header: true,
-            color: Pixel.gold,
+            color: Pixel.blue,
           ),
           for (final (index, event) in _events.indexed)
             row([

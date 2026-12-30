@@ -115,12 +115,13 @@ class _HealthScreenState extends State<HealthScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        flexibleSpace: const WoodBar(),
         title: const Text('Health'),
         actions: [
           IconButton(
             tooltip: 'Run the Health Check Again',
             onPressed: _loading ? null : _reload,
-            icon: const Icon(Icons.refresh),
+            icon: const PixelIcon(Icons.refresh),
           ),
         ],
       ),
@@ -138,7 +139,7 @@ class _HealthScreenState extends State<HealthScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           ListTile(
-            leading: const Icon(Icons.cancel, color: Pixel.red),
+            leading: const PixelIcon(Icons.cancel, color: Pixel.red),
             title: Text(error),
             subtitle: _machine == null
                 ? null
@@ -161,7 +162,7 @@ class _HealthScreenState extends State<HealthScreen> {
             border: part.ok ? Pixel.border : Pixel.red,
             child: ListTile(
               key: Key('health-${part.name}'),
-              leading: Icon(
+              leading: PixelIcon(
                 _partIcon(part.name),
                 key: Key('health-icon-${part.name}'),
                 color: Pixel.goldLight,
@@ -172,12 +173,12 @@ class _HealthScreenState extends State<HealthScreen> {
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
+                  PixelIcon(
                     part.ok ? Icons.check_circle : Icons.cancel,
                     color: part.ok ? Pixel.green : Pixel.red,
                   ),
                   const SizedBox(width: 8),
-                  const Icon(Icons.chevron_right),
+                  const PixelIcon(Icons.chevron_right),
                 ],
               ),
               onTap: () => _onPartTap(part),

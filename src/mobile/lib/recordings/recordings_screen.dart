@@ -347,7 +347,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     final controller = TextEditingController(text: current);
     final name = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => PixelDialog(
         title: Text(title),
         content: TextField(
           controller: controller,
@@ -375,18 +375,19 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     final open = _open;
     return Scaffold(
       appBar: AppBar(
+        flexibleSpace: const WoodBar(),
         title: Text(open == null ? 'Recordings' : open.name),
         leading: open == null
             ? null
             : IconButton(
                 tooltip: 'Back to Folders',
-                icon: const Icon(Icons.arrow_back),
+                icon: const PixelIcon(Icons.arrow_back),
                 onPressed: () => setState(() => _open = null),
               ),
         actions: [
           IconButton(
             tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh),
+            icon: const PixelIcon(Icons.refresh),
             onPressed: _busy ? null : _reload,
           ),
         ],
@@ -401,7 +402,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     if (text == null) return null;
     return SafeArea(
       child: Container(
-        color: Pixel.woodDark,
+        decoration: const WoodDecoration(frame: null),
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
@@ -432,6 +433,8 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
           children: [
             Expanded(
               child: DropdownButtonFormField<RecordingSortField>(
+                icon: const PixelIcon(Icons.arrow_drop_down),
+                borderRadius: BorderRadius.zero,
                 initialValue: _sortField,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Sort By'),
@@ -453,6 +456,8 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: DropdownButtonFormField<RecordingSortOrder>(
+                icon: const PixelIcon(Icons.arrow_drop_down),
+                borderRadius: BorderRadius.zero,
                 initialValue: _sortOrder,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Order'),
@@ -494,11 +499,11 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
           width: 56,
           height: 56,
           child: preview == null
-              ? const Icon(Icons.folder, size: 40)
+              ? const PixelIcon(Icons.folder, size: 40)
               : Image.memory(
                   preview,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const Icon(Icons.folder, size: 40),
+                  errorBuilder: (_, _, _) => const PixelIcon(Icons.folder, size: 40),
                 ),
         ),
         title: Text(folder.name),
@@ -512,7 +517,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         isThreeLine: true,
         trailing: IconButton(
           tooltip: 'Rename Folder',
-          icon: const Icon(Icons.edit),
+          icon: const PixelIcon(Icons.edit),
           onPressed: () => _renameFolder(folder),
         ),
         onTap: () => setState(() {
@@ -537,19 +542,19 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
             onPressed: () => _renameFolder(folder),
-            icon: const Icon(Icons.edit),
+            icon: const PixelIcon(Icons.edit),
             label: const Text('Rename Folder'),
           ),
         ),
         FilledButton.icon(
           onPressed: ready ? () => _play(folder) : null,
-          icon: const Icon(Icons.play_arrow),
+          icon: const PixelIcon(Icons.play_arrow),
           label: const Text('Play Recording'),
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: ready ? () => _exportFiles(folder) : null,
-          icon: const Icon(Icons.phone_iphone),
+          icon: const PixelIcon(Icons.phone_iphone),
           label: const Text('Export Files to Phone'),
         ),
         const SizedBox(height: 16),
@@ -580,7 +585,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
               const SizedBox(height: 8),
               FilledButton.icon(
                 onPressed: ready ? () => _combine(folder) : null,
-                icon: const Icon(Icons.photo_library),
+                icon: const PixelIcon(Icons.photo_library),
                 label: const Text('Save Video to Photos'),
               ),
             ],
@@ -613,14 +618,14 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         children: [
           IconButton(
             tooltip: 'Export File to Phone',
-            icon: const Icon(Icons.ios_share),
+            icon: const PixelIcon(Icons.ios_share),
             onPressed: _busy || _inProgress(folder)
                 ? null
                 : () => _exportFiles(folder, file),
           ),
           IconButton(
             tooltip: 'Rename File',
-            icon: const Icon(Icons.edit),
+            icon: const PixelIcon(Icons.edit),
             onPressed: () => _renameFile(folder, file),
           ),
         ],
@@ -631,7 +636,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   Widget _filePreview(RecordingFolder folder, RecordingFile file) {
     final client = _client;
     if (file.kind == 'video' || file.kind == 'still') {
-      final fallback = Icon(
+      final fallback = PixelIcon(
         file.kind == 'still' ? Icons.image : Icons.movie,
         size: 40,
       );
@@ -662,7 +667,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
       'export' => Icons.archive,
       _ => Icons.insert_drive_file,
     };
-    return Icon(icon, size: 40);
+    return PixelIcon(icon, size: 40);
   }
 
   void _toggleSource(String source, bool? value) {

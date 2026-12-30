@@ -89,7 +89,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     if (!mounted) return false;
     final trusted = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => PixelDialog(
         title: const Text('Trust This Machine?'),
         content: Text('First SSH connection to $_host.\n\n$type\n$fingerprint'),
         actions: [
@@ -204,12 +204,13 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final session = _session;
     return Scaffold(
       appBar: AppBar(
+        flexibleSpace: const WoodBar(),
         title: const Text('SSH Terminal'),
         actions: [
           if (session != null)
             IconButton(
               tooltip: 'Disconnect',
-              icon: const Icon(Icons.logout),
+              icon: const PixelIcon(Icons.logout),
               onPressed: _disconnect,
             ),
         ],
@@ -270,7 +271,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
               const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: _connecting ? null : _connect,
-                icon: const Icon(Icons.terminal),
+                icon: const PixelIcon(Icons.terminal),
                 label: Text(_connecting ? 'Connecting...' : 'Connect'),
               ),
             ],
@@ -303,9 +304,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 child: SelectableText(
                   _text.text,
                   style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontFamilyFallback: ['Menlo', 'Courier'],
-                    fontSize: 13,
+                    fontFamily: pixelFont,
+                    fontSize: 17,
                     height: 1.25,
                     color: Pixel.cream,
                   ),
@@ -333,19 +333,19 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 ),
                 IconButton(
                   tooltip: 'Last Command',
-                  icon: const Icon(Icons.history),
+                  icon: const PixelIcon(Icons.history),
                   onPressed: _history.isEmpty
                       ? null
                       : () => _command.text = _history.last,
                 ),
                 IconButton(
                   tooltip: 'Stop Command',
-                  icon: const Icon(Icons.stop_circle_outlined),
+                  icon: const PixelIcon(Icons.stop_circle_outlined),
                   onPressed: () => session.send('\x03'),
                 ),
                 IconButton(
                   tooltip: 'Send',
-                  icon: const Icon(Icons.send),
+                  icon: const PixelIcon(Icons.send),
                   onPressed: _send,
                 ),
               ],

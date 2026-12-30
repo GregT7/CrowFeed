@@ -31,6 +31,14 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  static const _tabColors = [
+    Pixel.green,
+    Pixel.orange,
+    Pixel.blue,
+    Pixel.pink,
+    Pixel.purple,
+  ];
+
   final _live = LiveConnection();
   int _selected = 0;
   String _logsPart = '';
@@ -70,27 +78,34 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       body: _screen(),
       bottomNavigationBar: DecoratedBox(
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: Pixel.gold, width: 3)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.only(top: 3),
+        decoration: const WoodDecoration(frame: null),
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            border: Border(top: BorderSide(color: Pixel.gold, width: 3)),
+          ),
           child: NavigationBar(
+            indicatorColor: _tabColors[_selected],
             selectedIndex: _selected,
             onDestinationSelected: (index) => setState(() => _selected = index),
             destinations: const [
-              NavigationDestination(icon: Icon(Icons.videocam), label: 'Live'),
               NavigationDestination(
-                icon: Icon(Icons.folder),
+                icon: PixelIcon(Icons.videocam),
+                label: 'Live',
+              ),
+              NavigationDestination(
+                icon: PixelIcon(Icons.folder),
                 label: 'Recordings',
               ),
-              NavigationDestination(icon: Icon(Icons.list_alt), label: 'Logs'),
               NavigationDestination(
-                icon: Icon(Icons.health_and_safety),
+                icon: PixelIcon(Icons.list_alt),
+                label: 'Logs',
+              ),
+              NavigationDestination(
+                icon: PixelIcon(Icons.health_and_safety),
                 label: 'Health',
               ),
               NavigationDestination(
-                icon: Icon(Icons.settings),
+                icon: PixelIcon(Icons.settings),
                 label: 'Settings',
               ),
             ],
