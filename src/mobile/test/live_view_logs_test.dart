@@ -35,6 +35,7 @@ void main() {
           feedNow: (_, food) async {
             logs.drops.add(food);
           },
+          findMachine: () async => null,
         ),
       ),
     );

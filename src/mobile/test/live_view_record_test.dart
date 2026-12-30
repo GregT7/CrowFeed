@@ -32,6 +32,7 @@ void main() {
             cameras: [MachineCamera(id: 'csi', name: 'CSI')],
             main: 'csi',
           ),
+          findMachine: () async => null,
         ),
       ),
     );
@@ -74,6 +75,7 @@ void main() {
             cameras: [MachineCamera(id: 'csi', name: 'CSI')],
             main: 'csi',
           ),
+          findMachine: () async => null,
         ),
       ),
     );

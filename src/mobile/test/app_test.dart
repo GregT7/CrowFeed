@@ -41,7 +41,11 @@ void main() {
     phone(tester);
     await tester.pumpWidget(
       MaterialApp(
-        home: LiveViewScreen(loadCameras: _views, connection: link),
+        home: LiveViewScreen(
+          loadCameras: _views,
+          connection: link,
+          findMachine: () async => null,
+        ),
       ),
     );
     await tester.pumpAndSettle();

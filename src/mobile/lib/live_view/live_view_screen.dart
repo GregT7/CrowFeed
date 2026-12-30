@@ -13,6 +13,7 @@ import '../recordings/recordings_screen.dart';
 import '../settings/machine_settings.dart';
 import '../theme.dart';
 import 'cameras.dart';
+import 'discover.dart';
 import 'jpeg_decode.dart';
 import 'live_session.dart';
 import 'machine_address.dart';
@@ -70,6 +71,7 @@ class LiveViewScreen extends StatefulWidget {
     this.connection,
     this.feedNow = feedMachine,
     this.logsClient,
+    this.findMachine = discoverLocalMachine,
   });
 
   /// Loads the machine camera list. Tests can pass a stub.
@@ -86,6 +88,9 @@ class LiveViewScreen extends StatefulWidget {
 
   /// Live logs and session stats. Tests can pass a stub.
   final LogsClient? logsClient;
+
+  /// Finds CrowFeed on the current Wi-Fi. Tests can pass a stub.
+  final Future<String?> Function() findMachine;
 
   @override
   State<LiveViewScreen> createState() => _LiveViewScreenState();
@@ -106,6 +111,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   bool _lost = false;
   bool _connecting = false;
   bool _picking = false;
+  bool _autoFailed = false;
   String? _addressError;
   int _connectGen = 0;
   double _drag = 0;
@@ -158,8 +164,67 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       _stream();
       _openRecorder(machine);
       _openLogs(machine);
-    } else if (!_link.left && machineUri(saved) != null) {
-      _connect();
+    } else if (!_link.left) {
+      await _autoConnect();
+    }
+  }
+
+  Future<void> _autoConnect() async {
+    if (_connecting) return;
+    final gen = ++_connectGen;
+    setState(() {
+      _connecting = true;
+      _addressError = null;
+      _autoFailed = false;
+    });
+    final saved = await loadMachineAddress();
+    if (!mounted || gen != _connectGen) return;
+    if (saved.trim().isNotEmpty && await _watch(saved, gen)) return;
+    final found = await widget.findMachine();
+    if (!mounted || gen != _connectGen) return;
+    if (found != null && found.trim().isNotEmpty) {
+      _address.text = found;
+      if (await _watch(found, gen)) return;
+    }
+    if (!mounted || gen != _connectGen) return;
+    setState(() {
+      _connecting = false;
+      _autoFailed = true;
+      _addressError =
+          "Can't reach the machine. Check that CrowFeed is running and "
+          'that this phone is on the same Wi-Fi.';
+    });
+  }
+
+  Future<bool> _watch(String typed, int gen) async {
+    final machine = machineUri(typed);
+    if (machine == null) return false;
+    try {
+      final views = await widget.loadCameras(machine);
+      final preferred = await loadDefaultView();
+      if (!mounted || gen != _connectGen) return false;
+      _cache.write(machine, 'cameras', views.toJson());
+      await saveMachineAddress(typed.trim());
+      if (!mounted || gen != _connectGen) return false;
+      setState(() {
+        _connecting = false;
+        _autoFailed = false;
+        _address.text = typed.trim();
+        _link
+          ..machine = machine
+          ..views = views
+          ..viewId = views.pick(preferred)
+          ..left = false;
+        _lost = false;
+        _frame = null;
+        _recordError = null;
+      });
+      _stream();
+      _openRecorder(machine);
+      _openLogs(machine);
+      return true;
+    } on Exception {
+      return false;
     }
   }
 
@@ -177,8 +242,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   Future<void> _connect() async {
     if (_connecting) return;
     final typed = _address.text.trim();
-    final machine = machineUri(typed);
-    if (machine == null) {
+    if (machineUri(typed) == null) {
       setState(() => _addressError = 'Enter an address like 192.168.1.20');
       return;
     }
@@ -188,36 +252,14 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       _connecting = true;
       _addressError = null;
     });
-    try {
-      final views = await widget.loadCameras(machine);
-      final preferred = await loadDefaultView();
-      if (!mounted || gen != _connectGen) return;
-      _cache.write(machine, 'cameras', views.toJson());
-      await saveMachineAddress(typed);
-      if (!mounted || gen != _connectGen) return;
-      setState(() {
-        _connecting = false;
-        _link
-          ..machine = machine
-          ..views = views
-          ..viewId = views.pick(preferred)
-          ..left = false;
-        _lost = false;
-        _frame = null;
-        _recordError = null;
-      });
-      _stream();
-      _openRecorder(machine);
-      _openLogs(machine);
-    } on Exception {
-      if (!mounted || gen != _connectGen) return;
-      setState(() {
-        _connecting = false;
-        _addressError =
-            "Can't reach the machine. Check that CrowFeed is running and "
-            'that this phone is on the same Wi-Fi.';
-      });
-    }
+    final ok = await _watch(typed, gen);
+    if (ok || !mounted || gen != _connectGen) return;
+    setState(() {
+      _connecting = false;
+      _addressError =
+          "Can't reach the machine. Check that CrowFeed is running and "
+          'that this phone is on the same Wi-Fi.';
+    });
   }
 
   void _back() {
@@ -465,6 +507,14 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
             ],
           ),
           const SizedBox(height: 24),
+          if (_autoFailed) ...[
+            FilledButton(
+              key: const Key('try-again'),
+              onPressed: _connecting ? null : _autoConnect,
+              child: const Text('Try Again'),
+            ),
+            const SizedBox(height: 16),
+          ],
           PixelPanel(
             title: 'Connect to Machine',
             child: Column(

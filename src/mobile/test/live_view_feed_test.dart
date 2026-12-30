@@ -29,6 +29,7 @@ void main() {
             main: 'csi',
           ),
           feedNow: (_, food) async => dropped.add(food),
+          findMachine: () async => null,
         ),
       ),
     );
