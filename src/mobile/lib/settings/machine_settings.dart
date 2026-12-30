@@ -34,7 +34,7 @@ class MachineOption {
 }
 
 const timingOptions = [
-  MachineOption('spin_ms', 'Spin Time (s)', 500, 30000),
+  MachineOption('spin_ms', 'Spin Time (s)', 0, 30000),
   MachineOption('column_stop_gap_ms', 'Column Stop Gap (s)', 0, 10000),
   MachineOption('result_pause_ms', 'Result Pause (s)', 0, 30000),
   MachineOption('win_highlight_ms', 'Win Highlight (s)', 0, 60000),

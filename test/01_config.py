@@ -43,6 +43,21 @@ REQUIRED_KEYS = {
     "mute": False,
     "debounce_ms": 50,
     "backend": "auto",
+    "button_action": "slot",
+    "pay_food": "peanuts",
+    "play_start": True,
+    "play_count": True,
+    "play_end": True,
+    "sound_start": True,
+    "sound_count": True,
+    "sound_spin": True,
+    "sound_column_stop": True,
+    "sound_win": True,
+    "sound_lose": True,
+    "sound_drop": True,
+    "sound_busy": True,
+    "sound_out_of_food": True,
+    "sound_end": True,
 }
 
 

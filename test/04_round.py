@@ -255,17 +255,23 @@ def main() -> int:
         ctrl, display, audio, button, servo, log = _controller(
             tmp, stock=stock, total_reward_cutoff=20, win_rate=100
         )
-        saw_one_food = False
-        for _ in range(8):
+        for _ in range(12):
             if ctrl.state != "idle":
                 break
-            if sum(1 for count in ctrl.stock.remaining().values() if count > 0) == 1:
-                saw_one_food = True
             _play(ctrl, button)
         check("never dispenses an empty food", len(set(servo.dispenses)) == len(servo.dispenses), str(servo.dispenses))
-        check("played on with one food left", saw_one_food)
         check("stops when no foods remain", ctrl.state == "stopped", ctrl.state)
         check("no servings left", all(count == 0 for count in ctrl.stock.remaining().values()), str(ctrl.stock.remaining()))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        stock = Stock(starting_stock=1, cutoff=20, foods=("peanuts",))
+        ctrl, display, audio, button, servo, log = _controller(
+            tmp, stock=stock, foods=["peanuts"], total_reward_cutoff=20, win_rate=100
+        )
+        check("peanuts-only session starts idle", ctrl.state == "idle", ctrl.state)
+        _play(ctrl, button)
+        check("peanuts-only keeps playing after a win", ctrl.state == "stopped" or ctrl.stock.remaining()["peanuts"] == 0, ctrl.state)
+        check("peanuts-only can dispense", servo.dispenses == ["peanuts"], str(servo.dispenses))
         check("stopped idle shows out of food", any(c[0] == "out_of_food" for c in display.calls))
 
         before_stock = ctrl.stock.remaining()

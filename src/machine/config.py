@@ -10,6 +10,20 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.json"
 
 KNOWN_FOODS = ("peanuts", "blueberries", "grapes", "mealworms")
+BUTTON_ACTIONS = ("none", "pay", "slot")
+PLAY_FLAGS = ("play_start", "play_count", "play_end")
+SOUND_FLAGS = (
+    "sound_start",
+    "sound_count",
+    "sound_spin",
+    "sound_column_stop",
+    "sound_win",
+    "sound_lose",
+    "sound_drop",
+    "sound_busy",
+    "sound_out_of_food",
+    "sound_end",
+)
 SETTINGS_KEYS = (
     "win_rate",
     "foods",
@@ -18,6 +32,10 @@ SETTINGS_KEYS = (
     "win_diagonal",
     "total_reward_cutoff",
     "roll_limit",
+    "button_action",
+    "pay_food",
+    *PLAY_FLAGS,
+    *SOUND_FLAGS,
 )
 
 # Machine settings the app can also change: key -> (default, lowest, highest).
@@ -25,7 +43,7 @@ MACHINE_SETTINGS = {
     "starting_stock": (10, 1, 1000),
     "display_width": (1024, 640, 3840),
     "display_height": (600, 400, 2160),
-    "spin_ms": (7000, 500, 30000),
+    "spin_ms": (7000, 0, 30000),
     "column_stop_gap_ms": (2000, 0, 10000),
     "result_pause_ms": (2000, 0, 30000),
     "win_highlight_ms": (6000, 0, 60000),
@@ -69,6 +87,10 @@ def operator_settings(config: dict) -> dict:
         "win_diagonal": bool(config.get("win_diagonal", False)),
         "total_reward_cutoff": int(config.get("total_reward_cutoff", 40)),
         "roll_limit": int(config.get("roll_limit", 10)),
+        "button_action": str(config.get("button_action", "slot")),
+        "pay_food": str(config.get("pay_food", "peanuts")),
+        **{key: bool(config.get(key, True)) for key in PLAY_FLAGS},
+        **{key: bool(config.get(key, True)) for key in SOUND_FLAGS},
         **{key: int(config.get(key, default)) for key, (default, _, _) in MACHINE_SETTINGS.items()},
         "mute": bool(config.get("mute", False)),
     }
@@ -121,6 +143,17 @@ def normalize_settings(payload, current: dict | None = None) -> dict:
     if roll_limit < 1:
         raise ValueError("roll_limit must be at least 1")
 
+    button_action = str(merged.get("button_action", "slot"))
+    if button_action not in BUTTON_ACTIONS:
+        raise ValueError("button_action must be none, pay, or slot")
+    pay_food = str(merged.get("pay_food", "peanuts"))
+    if pay_food not in KNOWN_FOODS:
+        raise ValueError(f"unknown food: {pay_food}")
+
+    flags = {}
+    for key in (*PLAY_FLAGS, *SOUND_FLAGS):
+        flags[key] = _as_bool(merged.get(key, True), key)
+
     return {
         "win_rate": _as_number(win_rate),
         "foods": chosen,
@@ -129,6 +162,9 @@ def normalize_settings(payload, current: dict | None = None) -> dict:
         "win_diagonal": diagonal,
         "total_reward_cutoff": cutoff,
         "roll_limit": roll_limit,
+        "button_action": button_action,
+        "pay_food": pay_food,
+        **flags,
         **{key: _machine_setting(key, payload, base) for key in MACHINE_SETTINGS},
         "mute": _as_bool(payload.get("mute", base["mute"]), "mute"),
     }

@@ -29,6 +29,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 20. `python test/15_desktop.py` — the Pi game finds the desktop, minimizes on a shortcut, and redraws when restored
 21. `python test/16_combine.py` — combine a recording's tracks into one MP4 with ffmpeg, on request or after each recording
 22. `python test/17_restart.py` — `POST /restart` reopens the game in-process and resumes the saved game state
+23. `python test/18_play_settings.py` — sound flags, `spin_ms` 0 pay, `pay_food`, and play flags
 
 ## Full mock suite
 

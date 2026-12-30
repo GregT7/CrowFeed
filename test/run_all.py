@@ -32,6 +32,7 @@ TESTS = [
     "15_desktop.py",
     "16_combine.py",
     "17_restart.py",
+    "18_play_settings.py",
 ]
 
 
