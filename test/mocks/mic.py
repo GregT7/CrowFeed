@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import math
-import struct
 import time
 from typing import Iterator, Optional
 
 
 class MockMic:
-    """Yield 16-bit mono PCM chunks: a quiet tone plus a 1 Hz click for sync checks."""
+    """Yield silent 16-bit mono PCM chunks. Game sounds are mixed in by live view."""
 
     def __init__(
         self,
@@ -45,15 +43,5 @@ class MockMic:
         self._closed = True
 
     def _render_chunk(self, sample_count: int, timestamp: float) -> bytes:
-        frames = bytearray()
-        two_pi = 2.0 * math.pi
-        click = int(timestamp) != int(timestamp - (sample_count / float(self.sample_rate)))
-        for i in range(sample_count):
-            t = (self._sample_index + i) / float(self.sample_rate)
-            tone = 0.18 * math.sin(two_pi * self.frequency * t)
-            if click and i < int(self.sample_rate * 0.012):
-                tone += 0.45
-            sample = int(max(-1.0, min(1.0, tone)) * 32767)
-            frames.extend(struct.pack("<h", sample))
         self._sample_index += sample_count
-        return bytes(frames)
+        return b"\x00\x00" * sample_count

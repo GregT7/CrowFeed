@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import wave
 from pathlib import Path
 
@@ -84,6 +85,36 @@ def mix_cues(
         timeline[begin:stop] += chunk[: stop - begin].astype(np.int32)
     clipped = np.clip(timeline, -32768, 32767).astype("<i2")
     return clipped.tobytes()
+
+
+class LiveMix:
+    """Hold speaker cues and mix them into the next live microphone chunks."""
+
+    def __init__(self, sample_rate: int):
+        self.sample_rate = max(int(sample_rate), 1)
+        self._lock = threading.Lock()
+        self._pending = np.zeros(0, dtype=np.int32)
+
+    def add_wav(self, path) -> None:
+        pcm, rate, channels, width = read_wav_pcm(path)
+        samples = _resample(_to_mono_s16(pcm, channels, width), rate, self.sample_rate)
+        if samples.size == 0:
+            return
+        with self._lock:
+            if samples.size > self._pending.size:
+                self._pending = np.pad(self._pending, (0, samples.size - self._pending.size))
+            self._pending[: samples.size] += samples.astype(np.int32)
+
+    def mix(self, chunk: bytes) -> bytes:
+        mic = np.frombuffer(chunk, dtype="<i2").astype(np.int32)
+        with self._lock:
+            count = mic.size
+            extra = self._pending[:count]
+            self._pending = self._pending[count:]
+        if extra.size < mic.size:
+            extra = np.pad(extra, (0, mic.size - extra.size))
+        mixed = np.clip(mic + extra, -32768, 32767).astype("<i2")
+        return mixed.tobytes()
 
 
 def cue_record(cue: str, path, timestamp: float) -> dict:

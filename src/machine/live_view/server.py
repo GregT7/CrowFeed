@@ -16,7 +16,7 @@ from live_view.combine import Combiner
 from live_view.logs import query_events, resolve_log_path, write_health_events
 from live_view.parts import check_parts
 from live_view.recorder import Recorder, RecordingError
-from live_view.speaker_mix import cue_record
+from live_view.speaker_mix import LiveMix, cue_record
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_RECORDINGS_DIR = REPO_ROOT / "recordings"
@@ -75,6 +75,7 @@ class LiveHub:
         self.sample_rate = int(getattr(mic, "sample_rate", 16000))
         self.channels = int(getattr(mic, "channels", 1))
         self.sample_width = int(getattr(mic, "sample_width", 2))
+        self.speaker = LiveMix(self.sample_rate)
         self._lock = threading.Lock()
         self._frame_ready = threading.Condition(self._lock)
         self._audio_ready = threading.Condition(self._lock)
@@ -290,6 +291,8 @@ class LiveHub:
                     break
                 if not chunk:
                     continue
+                if self.channels == 1 and self.sample_width == 2:
+                    chunk = self.speaker.mix(chunk)
                 timestamp = float(getattr(self.mic, "last_timestamp", 0.0) or time.time())
                 with self._audio_ready:
                     self._latest_audio = chunk
@@ -361,6 +364,10 @@ def create_app(
     screen_thread = None
 
     def on_speaker_play(cue, path, timestamp) -> None:
+        try:
+            hub.speaker.add_wav(path)
+        except Exception:
+            pass
         if not recorder.recording():
             return
         try:
