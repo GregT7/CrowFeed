@@ -59,11 +59,19 @@ class LogEvent {
 
 /// Latest temperature and free memory from GET /logs/stats.
 class LogStats {
-  const LogStats({this.temperatureC, this.freeMemoryBytes, this.timestamp});
+  const LogStats({
+    this.temperatureC,
+    this.freeMemoryBytes,
+    this.timestamp,
+    this.hostname,
+    this.model,
+  });
 
   final double? temperatureC;
   final int? freeMemoryBytes;
   final String? timestamp;
+  final String? hostname;
+  final String? model;
 
   factory LogStats.fromJson(Map<String, dynamic> json) {
     final temp = json['temperature_c'];
@@ -72,6 +80,8 @@ class LogStats {
       temperatureC: temp is num ? temp.toDouble() : null,
       freeMemoryBytes: memory is num ? memory.toInt() : null,
       timestamp: json['timestamp'] as String?,
+      hostname: json['hostname'] as String?,
+      model: json['model'] as String?,
     );
   }
 
@@ -128,6 +138,8 @@ class LogSnapshot {
     'temperature_c': stats.temperatureC,
     'free_memory_bytes': stats.freeMemoryBytes,
     'timestamp': stats.timestamp,
+    'hostname': stats.hostname,
+    'model': stats.model,
   };
 
   factory LogSnapshot.fromJson(Map<String, dynamic> json) {

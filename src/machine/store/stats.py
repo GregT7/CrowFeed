@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,7 +42,19 @@ def read_stats(*, mock: Optional[bool] = None) -> dict:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "temperature_c": float(temperature_c),
         "free_memory_bytes": int(free_memory_bytes),
+        "hostname": socket.gethostname(),
+        "model": _model(use_mock),
     }
+
+
+def _model(use_mock: bool) -> str:
+    try:
+        model = MODEL_PATH.read_text(encoding="utf-8", errors="ignore").replace("\x00", "").strip()
+    except OSError:
+        model = ""
+    if model:
+        return model
+    return "Windows bench" if use_mock else "Raspberry Pi"
 
 
 def _pi_temperature_c() -> Optional[float]:

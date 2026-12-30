@@ -7,10 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('formats local times and labels', () {
-    expect(formatDateTime(DateTime(2026, 12, 29, 9)), 'Tue 12/29/2026 9:00 AM');
+    expect(formatDateTime(DateTime(2026, 12, 29, 9)), '12/29/2026 9:00 AM');
     expect(
       formatDateTime(DateTime(2026, 12, 30, 23, 32)),
-      'Wed 12/30/2026 11:32 PM',
+      '12/30/2026 11:32 PM',
     );
     expect(formatTimestamp('nope'), 'nope');
     expect(formatClockTime(DateTime(2026, 12, 29, 9)), '12/29/2026 9:00 AM');

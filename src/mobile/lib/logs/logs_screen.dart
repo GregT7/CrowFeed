@@ -280,6 +280,16 @@ class _LogsScreenState extends State<LogsScreen> {
     );
   }
 
+  String _routeLabel(String address) {
+    if (address.isEmpty) return 'Not connected';
+    final host = machineUri(address)?.host ?? address;
+    if (host == '127.0.0.1' || host == 'localhost') return 'This computer';
+    if (host == '10.42.0.1' || host.toLowerCase().contains('crowfeed')) {
+      return 'CrowFeed hotspot';
+    }
+    return 'Home Wi-Fi';
+  }
+
   Widget _statsCard() {
     final stats = _stats;
     return Container(
@@ -288,10 +298,15 @@ class _LogsScreenState extends State<LogsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            _address.isEmpty ? 'Machine Not Connected' : _address,
-            style: const TextStyle(color: Pixel.goldLight),
+          const Text(
+            'Raspberry Pi',
+            style: TextStyle(color: Pixel.goldLight),
           ),
+          const SizedBox(height: 4),
+          Text(_address.isEmpty ? 'Machine Not Connected' : 'Address: $_address'),
+          Text('Route: ${_routeLabel(_address)}'),
+          if ((stats?.hostname ?? '').isNotEmpty) Text('Hostname: ${stats!.hostname}'),
+          if ((stats?.model ?? '').isNotEmpty) Text('Model: ${stats!.model}'),
           const SizedBox(height: 4),
           Wrap(
             spacing: 16,
@@ -518,7 +533,7 @@ class _LogsScreenState extends State<LogsScreen> {
           ),
           for (final (index, event) in _events.indexed)
             row([
-              formatTimestamp(event.timestamp),
+              formatClockTimestamp(event.timestamp),
               titleCase(event.eventType),
               event.part.isEmpty ? '—' : titleCase(event.part),
               event.details.isEmpty ? '—' : event.details,

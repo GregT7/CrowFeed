@@ -588,12 +588,16 @@ def create_app(
         return (event_type, text, since, limit, part, until), None
 
     def _current_stats():
+        from store.stats import read_stats
+
         store = app.config.get("CROWFEED_STORE")
         sample = store.latest_stats() if store is not None else None
+        live = read_stats()
         if sample is None:
-            from store.stats import read_stats
-
-            sample = read_stats()
+            return live
+        sample = dict(sample)
+        sample.setdefault("hostname", live.get("hostname"))
+        sample.setdefault("model", live.get("model"))
         return sample
 
     def _log_snapshot(event_type, text, since, limit, part=None, until=None):
@@ -622,6 +626,8 @@ def create_app(
             "timestamp": sample.get("timestamp"),
             "temperature_c": sample.get("temperature_c"),
             "free_memory_bytes": sample.get("free_memory_bytes"),
+            "hostname": sample.get("hostname"),
+            "model": sample.get("model"),
         }
 
     @app.route("/logs")
@@ -641,6 +647,8 @@ def create_app(
                 "timestamp": sample.get("timestamp"),
                 "temperature_c": sample.get("temperature_c"),
                 "free_memory_bytes": sample.get("free_memory_bytes"),
+                "hostname": sample.get("hostname"),
+                "model": sample.get("model"),
             }
         )
 
