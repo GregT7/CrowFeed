@@ -30,13 +30,13 @@ class FakeLogsClient extends LogsClient {
       'timestamp': '2026-12-29T00:02:00+00:00',
       'event_type': 'health_check',
       'part': 'camera',
-      'detail': 'JPEG frame',
+      'detail': 'camera working',
     }),
     LogEvent.fromJson({
       'timestamp': '2026-12-29T00:03:00+00:00',
       'event_type': 'health_check',
       'part': 'mic',
-      'detail': 'PCM samples',
+      'detail': 'mic working',
     }),
   ];
   LogStats stats = const LogStats(
@@ -234,8 +234,8 @@ void main() {
     expect(find.widgetWithText(AppBar, 'Logs'), findsOneWidget);
     expect(find.text('Camera').first, findsOneWidget);
     expect(client.lastQuery?.part, 'camera');
-    expect(find.textContaining('JPEG frame'), findsOneWidget);
-    expect(find.textContaining('PCM samples'), findsNothing);
+    expect(find.textContaining('camera working'), findsOneWidget);
+    expect(find.textContaining('mic working'), findsNothing);
   });
 
   testWidgets('logs filters start empty and pick a time range', (tester) async {

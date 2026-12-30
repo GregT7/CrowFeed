@@ -17,7 +17,7 @@ void main() {
           jsonEncode({
             'ok': true,
             'parts': [
-              {'name': 'mic', 'ok': true, 'detail': 'PCM samples'},
+              {'name': 'mic', 'ok': true, 'detail': 'mic working'},
             ],
           }),
         );
@@ -29,6 +29,6 @@ void main() {
     );
     expect(report.ok, isTrue);
     expect(report.parts.single.name, 'mic');
-    expect(report.parts.single.detail, 'PCM samples');
+    expect(report.parts.single.detail, 'mic working');
   });
 }

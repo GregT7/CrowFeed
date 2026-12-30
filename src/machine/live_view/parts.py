@@ -132,7 +132,7 @@ def _check_camera(hub) -> dict:
         return _result("camera", False, "no JPEG")
     if jpeg[:2] != b"\xff\xd8":
         return _result("camera", False, "not a JPEG")
-    return _result("camera", True, "JPEG frame")
+    return _result("camera", True, "camera working")
 
 
 def _check_mic(hub) -> dict:
@@ -146,7 +146,7 @@ def _check_mic(hub) -> dict:
         return _result("mic", False, "no samples")
     if len(chunk) < 2:
         return _result("mic", False, "empty chunk")
-    return _result("mic", True, "PCM samples")
+    return _result("mic", True, "mic working")
 
 
 def _check_servo(hardware) -> dict:

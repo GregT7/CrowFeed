@@ -114,8 +114,8 @@ void main() {
             return const PartsReport(
               ok: true,
               parts: [
-                PartHealth(name: 'camera', ok: true, detail: 'JPEG frame'),
-                PartHealth(name: 'mic', ok: true, detail: 'PCM samples'),
+                PartHealth(name: 'camera', ok: true, detail: 'camera working'),
+                PartHealth(name: 'mic', ok: true, detail: 'mic working'),
               ],
             );
           },

@@ -65,7 +65,7 @@ def main() -> int:
         write_health_events(
             log_path,
             [
-                {"name": "camera", "ok": True, "detail": "JPEG frame"},
+                {"name": "camera", "ok": True, "detail": "camera working"},
                 {"name": "mic", "ok": False, "detail": "no samples"},
             ],
         )
