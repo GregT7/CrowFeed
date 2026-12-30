@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../cache.dart';
 import '../format.dart';
+import '../health/health_screen.dart';
 import '../live_view/live_session.dart';
 import '../live_view/machine_address.dart';
 import '../theme.dart';
@@ -310,6 +311,7 @@ class _LogsScreenState extends State<LogsScreen> {
     required List<T> values,
     required String Function(T) name,
     required ValueChanged<T> onChanged,
+    IconData Function(T)? icon,
   }) {
     return DropdownButtonFormField<T>(
       icon: const PixelIcon(Icons.arrow_drop_down),
@@ -322,7 +324,20 @@ class _LogsScreenState extends State<LogsScreen> {
         for (final item in values)
           DropdownMenuItem(
             value: item,
-            child: Text(name(item), overflow: TextOverflow.ellipsis),
+            child: icon == null
+                ? Text(name(item), overflow: TextOverflow.ellipsis)
+                : Row(
+                    children: [
+                      PixelIcon(icon(item), size: 20, color: Pixel.goldLight),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          name(item),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
           ),
       ],
       onChanged: (picked) {
@@ -381,6 +396,7 @@ class _LogsScreenState extends State<LogsScreen> {
                 value: _part,
                 values: parts,
                 name: (part) => part.isEmpty ? 'All' : titleCase(part),
+                icon: (part) => part.isEmpty ? Icons.apps : partIcon(part),
                 onChanged: (part) {
                   setState(() => _part = part);
                   widget.onPartChanged?.call(part);

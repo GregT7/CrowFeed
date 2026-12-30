@@ -7,7 +7,8 @@ import '../live_view/machine_address.dart';
 import '../theme.dart';
 import 'parts_health.dart';
 
-IconData _partIcon(String name) => switch (name) {
+/// The icon for a machine part, shared by the Health and Logs tabs.
+IconData partIcon(String name) => switch (name) {
   'display' => Icons.monitor,
   'speaker' => Icons.speaker,
   'button' => Icons.radio_button_checked,
@@ -163,7 +164,7 @@ class _HealthScreenState extends State<HealthScreen> {
             child: ListTile(
               key: Key('health-${part.name}'),
               leading: PixelIcon(
-                _partIcon(part.name),
+                partIcon(part.name),
                 key: Key('health-icon-${part.name}'),
                 color: Pixel.goldLight,
                 size: 32,

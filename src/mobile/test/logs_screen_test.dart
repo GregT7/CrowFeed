@@ -165,6 +165,11 @@ void main() {
     expect(client.lastQuery?.eventType, 'round_lose');
     expect(find.text('Round Lose'), findsWidgets);
     expect(find.text('Round Win'), findsNothing);
+
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.monitor), findsWidgets);
+    expect(find.byIcon(Icons.precision_manufacturing), findsWidgets);
   });
 
   testWidgets('logs screen shows new live events and stats', (tester) async {
