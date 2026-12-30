@@ -274,13 +274,17 @@ def cue_out_of_food() -> list[int]:
 
 
 def _sweep(low: float, high: float, duration: float, volume: float) -> list[int]:
+    """A soft wooden slide. Kept quiet so the door motion does not sting."""
     n = int(SAMPLE_RATE * duration)
-    env = _envelope(n, 0.1, 0.25)
+    env = _envelope(n, 0.35, 0.45)
     samples = []
     phase = 0.0
     for i in range(n):
-        phase += 2.0 * math.pi * (low + (high - low) * (i / n)) / SAMPLE_RATE
-        samples.append(int(math.sin(phase) * env[i] * volume * 32767))
+        t = i / max(n - 1, 1)
+        freq = low + (high - low) * t
+        phase += 2.0 * math.pi * freq / SAMPLE_RATE
+        tone = math.sin(phase) + 0.18 * math.sin(phase * 2.0)
+        samples.append(int(tone * env[i] * volume * 32767))
     return samples
 
 
@@ -294,7 +298,7 @@ def cue_start() -> list[int]:
         _silence(timeline.START_CHORD_S) + _tone(freq, 1.8, volume=0.22, attack=0.01, release=0.7, wave_name="sine")
         for freq in (783.99, 987.77, 1174.66)
     ]
-    return _mix(*notes, _silence(timeline.START_OPEN_S) + _sweep(150.0, 480.0, timeline.SHUTTER_S, 0.24), *chord)
+    return _mix(*notes, _silence(timeline.START_OPEN_S) + _sweep(140.0, 260.0, timeline.SHUTTER_S, 0.10), *chord)
 
 
 def cue_count() -> list[int]:
@@ -323,7 +327,7 @@ def cue_end() -> list[int]:
         for i, freq in enumerate((587.33, 523.25, 440.0, 392.0))
     ]
     last = _silence(timeline.END_DIM_S) + _tone(196.0, 2.2, volume=0.42, attack=0.02, release=0.75, wave_name="triangle")
-    return _mix(_silence(timeline.END_CLOSE_S) + _sweep(480.0, 150.0, timeline.SHUTTER_S, 0.24), thud, *notes, last)
+    return _mix(_silence(timeline.END_CLOSE_S) + _sweep(260.0, 140.0, timeline.SHUTTER_S, 0.10), thud, *notes, last)
 
 
 # Cues built from slot_game/timeline.py.
