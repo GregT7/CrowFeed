@@ -332,6 +332,7 @@ def create_app(
     get_stock=None,
     put_stock=None,
     request_restart=None,
+    feed_now=None,
 ) -> Flask:
     """Serve these cameras and mic. shutdown_app() closes them."""
     hub = LiveHub(camera, mic, cameras=cameras)
@@ -520,6 +521,23 @@ def create_app(
         except Exception as exc:
             return jsonify({"ok": False, "error": str(exc)}), 500
         return jsonify(saved)
+
+    @app.route("/feed", methods=["POST"])
+    def feed():
+        if restarting.is_set():
+            return jsonify({"ok": False, "error": "the game is restarting"}), 503
+        if feed_now is None:
+            return jsonify({"ok": False, "error": "feed is not available"}), 503
+        payload = request.get_json(silent=True) or {}
+        food = payload.get("food", "peanuts") if isinstance(payload, dict) else "peanuts"
+        try:
+            saved = feed_now(food)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 500
+        status = 200 if saved.get("ok", True) or saved.get("empty") else 409
+        return jsonify(saved), status
 
     @app.route("/stock", methods=["GET", "PUT"])
     def stock():

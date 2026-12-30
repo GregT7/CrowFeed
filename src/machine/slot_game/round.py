@@ -10,7 +10,7 @@ from slot_game import timeline
 from slot_game.reels import spin_tick_times
 from slot_game.sounds import cue_seconds
 from config import PLAY_FLAGS, SOUND_FLAGS
-from slot_game.slot import BLANK, detect_wins, force_grid, generate_grid, is_payable, reel_symbols
+from slot_game.slot import BLANK, FOODS, detect_wins, force_grid, generate_grid, is_payable, reel_symbols
 from slot_game.stock import Stock
 from slot_game.timeline import MAX_ROLL_COINS
 
@@ -281,6 +281,29 @@ class RoundController:
         """Show a restored session without the start animation."""
         self.display.set_rolls(self.rolls_left, self.roll_limit)
         self._show_resting()
+
+    def feed_now(self, food: str) -> dict:
+        """Drop one serving of [food] from Live, without a spin or a roll."""
+        if food not in FOODS:
+            raise ValueError(f"unknown food: {food}")
+        remaining = self.stock.remaining().get(food, 0)
+        if remaining <= 0:
+            self.display.show_out_of_food(True)
+            self._play("out_of_food")
+            self._log("feed_now", foods_dispensed=[], extra_food=food, empty=True)
+            return {"ok": False, "food": food, "empty": True, "remaining_stock": self.stock.remaining()}
+        success = True
+        if self.servo is not None:
+            success = bool(self.servo.dispense(food))
+        if not success:
+            return {"ok": False, "food": food, "empty": False, "remaining_stock": self.stock.remaining()}
+        self._play("drop")
+        self.stock.apply_dispense(food)
+        self.last_foods_dispensed = [food]
+        self._log("feed_now", foods_dispensed=[food], extra_food=food, empty=False)
+        if self.state in ("idle", "stopped"):
+            self._show_resting()
+        return {"ok": True, "food": food, "empty": False, "remaining_stock": self.stock.remaining()}
 
     def force_next_grid(self, grid) -> None:
         """Bench helper: the next round settles on this 3x3 grid, if stock can pay it."""
@@ -588,6 +611,11 @@ class RoundController:
                 self._stopped_press()
 
     def _log(self, event_type: str, **fields) -> None:
+        extra = {"rolls_left": self.rolls_left}
+        if "extra_food" in fields:
+            extra["food"] = fields["extra_food"]
+        if "empty" in fields:
+            extra["empty"] = bool(fields["empty"])
         payload = {
             "grid": fields.get("grid", self.grid),
             "winning_lines": fields.get("winning_lines", self.last_winning_lines),
@@ -598,6 +626,6 @@ class RoundController:
             "total_rewards": self.stock.total_rewards,
             "locked_press": fields.get("locked_press", False),
             "stopped_press": fields.get("stopped_press", False),
-            "extra": {"rolls_left": self.rolls_left},
+            "extra": extra,
         }
         self.log.write(event_type, **payload)

@@ -31,6 +31,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 22. `python test/17_restart.py` — `POST /restart` reopens the game in-process and resumes the saved game state
 23. `python test/18_play_settings.py` — sound flags, `spin_ms` 0 pay, `pay_food`, and play flags
 24. `python test/19_settings_log.py` — session start and settings save log the settings snapshot
+25. `python test/20_feed_now.py` — Feed Now drops a chosen food and logs `feed_now`
 
 ## Full mock suite
 

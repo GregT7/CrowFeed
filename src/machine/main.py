@@ -291,6 +291,7 @@ class CrowFeedApp:
             get_stock=self.get_stock,
             put_stock=self.put_stock,
             request_restart=self.request_restart,
+            feed_now=self.feed_now,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))
@@ -369,6 +370,13 @@ class CrowFeedApp:
                 "starting_stock": stock.starting_stock,
                 "total_rewards": stock.total_rewards,
             }
+
+    def feed_now(self, food) -> dict:
+        with self._lock:
+            if self.controller is None:
+                raise RuntimeError("machine is not running")
+            name = str(food or "peanuts")
+            return self.controller.feed_now(name)
 
     def put_settings(self, payload) -> dict:
         with self._lock:

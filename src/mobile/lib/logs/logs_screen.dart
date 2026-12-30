@@ -39,6 +39,7 @@ class _LogsScreenState extends State<LogsScreen> {
     '',
     'session_start',
     'settings_save',
+    'feed_now',
     'round_win',
     'round_lose',
     'dispense',

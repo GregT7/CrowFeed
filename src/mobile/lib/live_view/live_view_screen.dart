@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../cache.dart';
+import '../format.dart';
 import '../recordings/recordings_client.dart';
 import '../recordings/recordings_screen.dart';
+import '../settings/machine_settings.dart';
 import '../theme.dart';
 import 'cameras.dart';
 import 'live_session.dart';
@@ -24,6 +28,33 @@ class LiveConnection {
   bool left = false;
 }
 
+/// Asks the machine to drop one serving of [food].
+Future<void> feedMachine(Uri machine, String food) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+  try {
+    final request = await client.postUrl(machine.resolve('/feed'));
+    request.headers.contentType = ContentType.json;
+    request.write(jsonEncode({'food': food}));
+    final response = await request.close().timeout(const Duration(seconds: 5));
+    final text = await utf8.decodeStream(response);
+    final decoded = jsonDecode(text);
+    if (decoded is! Map) {
+      throw const FormatException('The machine did not return a feed result');
+    }
+    if (response.statusCode != HttpStatus.ok || decoded['ok'] != true) {
+      throw HttpException(
+        decoded['error'] as String? ??
+            (decoded['empty'] == true
+                ? 'That food is empty.'
+                : 'feed returned ${response.statusCode}'),
+        uri: machine,
+      );
+    }
+  } finally {
+    client.close(force: true);
+  }
+}
+
 /// The machine's cameras, game display, and microphone, live.
 ///
 /// Stories US-L01, US-L02, and US-L03 in `spec/stories.md`.
@@ -33,6 +64,7 @@ class LiveViewScreen extends StatefulWidget {
     this.loadCameras = fetchCameras,
     this.client,
     this.connection,
+    this.feedNow = feedMachine,
   });
 
   /// Loads the machine camera list. Tests can pass a stub.
@@ -43,6 +75,9 @@ class LiveViewScreen extends StatefulWidget {
   final RecordingsClient? client;
 
   final LiveConnection? connection;
+
+  /// Drops one serving of the chosen food. Tests can pass a stub.
+  final Future<void> Function(Uri machine, String food) feedNow;
 
   @override
   State<LiveViewScreen> createState() => _LiveViewScreenState();
@@ -72,6 +107,10 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   bool _recording = false;
   bool _recordBusy = false;
   String? _recordError;
+  bool _feeding = false;
+  String _feedFood = 'peanuts';
+  bool _pickingFood = false;
+  String? _feedError;
 
   List<MachineCamera> get _views => _link.views?.cameras ?? const [];
 
@@ -275,6 +314,24 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     }
   }
 
+  Future<void> _dropFood() async {
+    final machine = _link.machine;
+    if (machine == null || _feeding) return;
+    setState(() {
+      _feeding = true;
+      _feedError = null;
+      _pickingFood = false;
+    });
+    try {
+      await widget.feedNow(machine, _feedFood);
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() => _feedError = error.toString());
+    } finally {
+      if (mounted) setState(() => _feeding = false);
+    }
+  }
+
   Future<void> _toggleRecord() async {
     final client = _recordClient;
     if (client == null || _recordBusy) return;
@@ -407,7 +464,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
           fit: StackFit.expand,
           children: [
             _picture(),
-            if (_recordError != null)
+            if (_recordError != null || _feedError != null)
               Positioned(
                 top: 12,
                 left: 12,
@@ -415,7 +472,10 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                 child: Container(
                   color: Pixel.ink,
                   padding: const EdgeInsets.all(8),
-                  child: Text(_recordError!, textAlign: TextAlign.center),
+                  child: Text(
+                    _feedError ?? _recordError!,
+                    textAlign: TextAlign.center,
+                  ),
                 ),
               ),
             AnimatedPositioned(
@@ -452,11 +512,20 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                       color: _recording ? Pixel.orange : Pixel.red,
                       onPressed: _recordBusy ? null : _toggleRecord,
                     ),
+                    const SizedBox(height: 10),
+                    _control(
+                      tooltip: 'Feed Now',
+                      icon: Icons.restaurant,
+                      onPressed: _feeding
+                          ? null
+                          : () => setState(() => _pickingFood = true),
+                    ),
                   ],
                 ),
               ),
             ),
             if (_picking) _picker(machine, others),
+            if (_pickingFood) _foodPicker(),
           ],
         ),
       ),
@@ -480,6 +549,55 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
         fixedSize: const Size(52, 52),
         shape: const RoundedRectangleBorder(
           side: BorderSide(color: Pixel.gold, width: 2),
+        ),
+      ),
+    );
+  }
+
+  Widget _foodPicker() {
+    return GestureDetector(
+      key: const Key('food-picker'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => _pickingFood = false),
+      onHorizontalDragEnd: (_) {},
+      child: ColoredBox(
+        color: Colors.black.withValues(alpha: 0.75),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: PixelPanel(
+            title: 'Feed Now',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Choose a food, then drop it.'),
+                const SizedBox(height: 12),
+                for (final food in knownFoods)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: PixelToggle(
+                      key: Key('feed-$food'),
+                      on: _feedFood == food,
+                      onTap: () => setState(() => _feedFood = food),
+                      child: Row(
+                        children: [
+                          FoodIcon(food, size: 32),
+                          const SizedBox(width: 8),
+                          Text(titleCase(food)),
+                        ],
+                      ),
+                    ),
+                  ),
+                FilledButton(
+                  key: const Key('feed-drop'),
+                  onPressed: _feeding ? null : _dropFood,
+                  child: Text(_feeding ? 'Dropping...' : 'Drop Food'),
+                ),
+              ],
+            ),
+          ),
+          ),
         ),
       ),
     );

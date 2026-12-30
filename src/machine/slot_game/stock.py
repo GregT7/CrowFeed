@@ -17,12 +17,13 @@ class Stock:
         self.foods = tuple(foods) if foods is not None else FOODS
         self.starting_stock = int(starting_stock)
         self.cutoff = int(cutoff)
-        self._remaining = {food: self.starting_stock for food in self.foods}
+        # Hoppers keep a count even when a food is off the reels, so Feed Now can still drop it.
+        self._remaining = {food: self.starting_stock for food in FOODS}
         self.total_rewards = 0
 
     def available(self) -> tuple[str, ...]:
         """Foods with at least one serving left. Only these go on the reels."""
-        return tuple(food for food, count in self._remaining.items() if count > 0)
+        return tuple(food for food in self.foods if self._remaining.get(food, 0) > 0)
 
     def can_start_round(self) -> bool:
         if self.total_rewards >= self.cutoff:
@@ -56,7 +57,7 @@ class Stock:
         A changed starting_stock shifts each saved count by the same amount.
         """
         shift = 0 if starting_stock is None else self.starting_stock - int(starting_stock)
-        for food in self.foods:
+        for food in FOODS:
             if food in remaining:
                 self._remaining[food] = max(0, int(remaining[food]) + shift)
         self.total_rewards = max(0, int(total_rewards))
@@ -65,10 +66,7 @@ class Stock:
         self.cutoff = int(cutoff)
 
     def set_foods(self, foods: Iterable[str]) -> None:
-        """Keep remaining servings for foods that stay selected."""
-        new_foods = tuple(foods)
-        remaining = {}
-        for food in new_foods:
-            remaining[food] = self._remaining.get(food, self.starting_stock)
-        self.foods = new_foods
-        self._remaining = remaining
+        """Change which foods appear on the reels. Hopper counts stay put."""
+        self.foods = tuple(foods)
+        for food in FOODS:
+            self._remaining.setdefault(food, self.starting_stock)

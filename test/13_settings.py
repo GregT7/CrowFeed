@@ -173,6 +173,7 @@ def main() -> int:
 
             status, body = http_json(base + "/stock")
             expected["stock"]["peanuts"] = starting - 1
+            expected["stock"]["blueberries"] = starting - 1
             expected["total_rewards"] = 2
             check("GET /stock after dispense", status == 200 and body == expected, str(body))
 
