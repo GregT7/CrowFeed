@@ -47,8 +47,8 @@ GLASS = (255, 255, 255)
 
 # One (rectangle, lit cell) color pair per winning line, first line first.
 LINE_COLORS = (
-    (WIN_ACCENT, (255, 236, 120)),  # gold
-    ((0, 150, 255), (150, 215, 255)),  # blue
+    ((196, 148, 18), (214, 176, 58)),  # gold
+    ((0, 92, 168), (64, 140, 196)),  # blue
     ((255, 60, 150), (255, 180, 215)),  # pink
     ((40, 200, 80), (170, 240, 180)),  # green
     ((255, 130, 0), (255, 205, 150)),  # orange

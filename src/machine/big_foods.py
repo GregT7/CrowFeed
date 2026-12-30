@@ -179,9 +179,9 @@ def _grapes() -> Image.Image:
 def mealworm_pixels(size: int, rings: int) -> dict[tuple[int, int], tuple[int, int, int]]:
     """A plump, gently curved mealworm on a size x size grid."""
     k = size / 40
-    outline = (86, 36, 4)
-    shades = ((206, 104, 6), (240, 150, 14), (255, 194, 34), (255, 230, 96))
-    head = ((150, 62, 6), (186, 86, 8), (214, 116, 12), (236, 150, 30))
+    outline = (92, 62, 36)
+    shades = ((214, 186, 142), (232, 210, 168), (246, 230, 196), (255, 246, 224))
+    head = ((150, 108, 68), (176, 132, 84), (198, 156, 104), (220, 184, 132))
     ends = ((8, 12), (22, 12), (32, 28)) if size >= 40 else ((9, 13), (22, 13), (30, 27))
     spine = _curve(tuple((x * k, y * k) for x, y in ends), 80)
 
@@ -228,7 +228,7 @@ def mealworm_pixels(size: int, rings: int) -> dict[tuple[int, int], tuple[int, i
             off = step / 3
             cell = (int(x - uy * off), int(y + ux * off))
             if cell in body and pixels[cell] != outline:
-                pixels[cell] = (190, 92, 6)
+                pixels[cell] = (168, 124, 78)
     return pixels
 
 
