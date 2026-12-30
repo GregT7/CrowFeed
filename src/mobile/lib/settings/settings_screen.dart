@@ -275,10 +275,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       for (final food in knownFoods) {
         _stockFields[food]!.text = '${stock.of(food)}';
       }
-      setState(() {
-        _stock = stock;
-        _clampLimits();
-      });
+      setState(() => _stock = stock);
     } catch (_) {
       // Older machines have no /stock; the sliders keep a fixed range.
     }
@@ -328,45 +325,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final value = next.machine[option.key];
       if (value != null) _options[option.key]!.text = option.format(value);
     }
-    setState(() {
-      _settings = next;
-      _clampLimits();
-    });
+    setState(() => _settings = next);
   }
 
   void _edit(MachineSettings next) {
     setState(() => _settings = next.copyWith(mode: matchMode(next)));
   }
 
-  /// Keep cutoff and roll limit inside the stock left for the selected foods.
-  void _clampLimits() {
-    final settings = _settings;
-    if (settings == null || _stock == null) return;
-    final cutoffMax = _cutoffMax(settings);
-    final rollsMax = _rollsMax(settings);
-    var cutoff =
-        int.tryParse(_cutoff.text.trim()) ?? settings.totalRewardCutoff;
-    var rolls = int.tryParse(_rolls.text.trim()) ?? settings.rollLimit;
-    if (cutoff > cutoffMax) cutoff = cutoffMax;
-    if (rolls > rollsMax) rolls = rollsMax;
-    if (cutoff < 1) cutoff = 1;
-    if (rolls < 1) rolls = 1;
-    _cutoff.text = '$cutoff';
-    _rolls.text = '$rolls';
-    final next = settings.copyWith(totalRewardCutoff: cutoff, rollLimit: rolls);
-    _settings = next.copyWith(mode: matchMode(_withForm(next)));
-  }
-
   int _cutoffMax(MachineSettings settings) {
     final stock = _stock;
-    if (stock == null) return max(100, settings.totalRewardCutoff);
-    return max(1, stock.totalRewards + stock.left(settings.foods));
+    final stockMax = stock == null
+        ? max(100, settings.totalRewardCutoff)
+        : max(1, stock.totalRewards + stock.left(settings.foods));
+    // A cutoff already saved or filled by a preset stays valid when stock is low.
+    return max(
+      stockMax,
+      max(settings.totalRewardCutoff, _savedSettings?.totalRewardCutoff ?? 0),
+    );
   }
 
   int _rollsMax(MachineSettings settings) {
     final stock = _stock;
-    if (stock == null) return max(100, settings.rollLimit);
-    return max(1, stock.left(settings.foods));
+    final stockMax = stock == null
+        ? max(100, settings.rollLimit)
+        : max(1, stock.left(settings.foods));
+    return max(
+      stockMax,
+      max(settings.rollLimit, _savedSettings?.rollLimit ?? 0),
+    );
   }
 
   Future<bool> _confirmRestart() async {
@@ -623,10 +609,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             : current.foods.contains(known))
           known,
     ];
-    setState(() {
-      _settings = current.copyWith(foods: foods);
-      _clampLimits();
-    });
+    _edit(current.copyWith(foods: foods));
   }
 
   void _toggleRule(WinRule rule, bool on) {

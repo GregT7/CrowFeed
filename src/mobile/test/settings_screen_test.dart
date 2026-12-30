@@ -256,7 +256,7 @@ void main() {
     expect(saves.single.mode, 'custom');
   });
 
-  testWidgets('shrinking foods clamps cutoff so Save still works', (
+  testWidgets('Button Pay keeps cutoff 40 and Save still works', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 640);
@@ -288,17 +288,19 @@ void main() {
     await press(tester, find.text('Custom').first);
     await tester.tap(find.text('Button Pay').last);
     await tester.pumpAndSettle();
+    expect(find.text('Button Pay'), findsWidgets);
     expect(
       tester
           .widget<TextField>(find.byKey(const Key('input-Reward Cutoff')))
           .controller!
           .text,
-      '10',
+      '40',
     );
     await press(tester, find.text('Save'));
     expect(find.textContaining('Reward Cutoff must be'), findsNothing);
     expect(saved?.foods, ['peanuts']);
-    expect(saved?.totalRewardCutoff, 10);
+    expect(saved?.totalRewardCutoff, 40);
+    expect(saved?.mode, 'button_pay');
     expect(find.text('Settings saved.'), findsOneWidget);
   });
 
