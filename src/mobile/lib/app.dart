@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'days/days_screen.dart';
 import 'health/health_screen.dart';
 import 'live_view/live_view_screen.dart';
 import 'logs/logs_screen.dart';
@@ -36,6 +37,7 @@ class _HomeShellState extends State<HomeShell> {
     Pixel.orange,
     Pixel.blue,
     Pixel.pink,
+    Pixel.teal,
     Pixel.purple,
   ];
 
@@ -60,8 +62,10 @@ class _HomeShellState extends State<HomeShell> {
           onPartChanged: (part) => _logsPart = part,
         );
       case 3:
-        return HealthScreen(onFilterLogs: _filterLogs);
+        return const DaysScreen();
       case 4:
+        return HealthScreen(onFilterLogs: _filterLogs);
+      case 5:
         return SettingsScreen(
           onDefaultView: (id) {
             final views = _live.views;
@@ -99,6 +103,10 @@ class _HomeShellState extends State<HomeShell> {
               NavigationDestination(
                 icon: PixelIcon(Icons.list_alt),
                 label: 'Logs',
+              ),
+              NavigationDestination(
+                icon: PixelIcon(Icons.calendar_month),
+                label: 'Days',
               ),
               NavigationDestination(
                 icon: PixelIcon(Icons.health_and_safety),

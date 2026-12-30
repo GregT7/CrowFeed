@@ -79,6 +79,10 @@ void main() {
     expect(find.text('Temperature: —'), findsOneWidget);
     expect(find.text('Apply Filters'), findsOneWidget);
 
+    await openTab(tester, 'Days');
+    expect(find.widgetWithText(AppBar, 'Days'), findsOneWidget);
+    expect(find.textContaining('Days Fed:'), findsOneWidget);
+
     await openTab(tester, 'Health');
     expect(find.widgetWithText(AppBar, 'Health'), findsOneWidget);
     expect(
@@ -93,7 +97,7 @@ void main() {
 
     await openTab(tester, 'Live');
     expect(find.widgetWithText(AppBar, 'Live View'), findsOneWidget);
-    expect(find.byType(NavigationDestination), findsNWidgets(5));
+    expect(find.byType(NavigationDestination), findsNWidgets(6));
   });
 
   testWidgets('live view asks for an address it can use', (tester) async {
