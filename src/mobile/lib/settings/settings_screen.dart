@@ -27,6 +27,7 @@ class SettingsScreen extends StatefulWidget {
     this.loadSettings = loadMachineSettings,
     this.saveSettings = saveMachineSettings,
     this.loadStock = loadMachineStock,
+    this.saveStock = saveMachineStock,
     this.restartGame = restartMachine,
     this.restartPoll = const Duration(seconds: 1),
     this.onDefaultView,
@@ -36,6 +37,8 @@ class SettingsScreen extends StatefulWidget {
   final Future<MachineSettings> Function(Uri machine, MachineSettings settings)
   saveSettings;
   final Future<MachineStock> Function(Uri machine) loadStock;
+  final Future<MachineStock> Function(Uri machine, Map<String, int> stock)
+  saveStock;
   final Future<void> Function(Uri machine) restartGame;
 
   /// How often to check whether the machine is back after a restart.
@@ -66,6 +69,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _options = {
     for (final option in machineOptions) option.key: TextEditingController(),
   };
+  final _stockFields = {
+    for (final food in knownFoods) food: TextEditingController(),
+  };
 
   String _savedAddress = '';
   MachineSettings? _settings;
@@ -94,6 +100,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _password,
     _sshKey,
     ..._options.values,
+    ..._stockFields.values,
   ];
 
   @override
@@ -182,6 +189,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return true;
       }
     }
+    final stock = _stock;
+    if (stock != null) {
+      for (final food in knownFoods) {
+        if (int.tryParse(_stockFields[food]!.text.trim()) != stock.of(food)) {
+          return true;
+        }
+      }
+    }
     return false;
   }
 
@@ -250,6 +265,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final stock = await widget.loadStock(machine);
       if (!mounted) return;
+      for (final food in knownFoods) {
+        _stockFields[food]!.text = '${stock.of(food)}';
+      }
       setState(() => _stock = stock);
     } catch (_) {
       // Older machines have no /stock; the sliders keep a fixed range.
@@ -385,6 +403,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
         rollLimit: rolls,
         machine: options,
       );
+      final stock = _stock;
+      if (stock != null) {
+        for (final food in knownFoods) {
+          final count = int.tryParse(_stockFields[food]!.text.trim());
+          if (count == null || count < 0) {
+            setState(
+              () => _error = '${titleCase(food)} stock must be 0 or more.',
+            );
+            return;
+          }
+        }
+      }
     }
 
     if (restart) {
@@ -398,6 +428,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _cache.write(machine, 'settings', saved.toJson());
         if (!mounted) return;
         _show(saved);
+        final stock = _stock;
+        if (stock != null) {
+          final counts = {
+            for (final food in knownFoods)
+              food: int.parse(_stockFields[food]!.text.trim()),
+          };
+          if (knownFoods.any((food) => counts[food] != stock.of(food))) {
+            final updated = await widget.saveStock(machine, counts);
+            if (!mounted) return;
+            for (final food in knownFoods) {
+              _stockFields[food]!.text = '${updated.of(food)}';
+            }
+            setState(() => _stock = updated);
+          }
+        }
       }
       await saveDefaultView(_defaultView);
       if (_defaultView != _savedDefaultView) {
@@ -740,32 +785,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 style: TextStyle(color: Pixel.goldLight),
               ),
               const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  for (final food in knownFoods)
-                    Semantics(
-                      label: '${titleCase(food)} ${_stock!.of(food)}',
-                      excludeSemantics: true,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          FoodIcon(food, size: 30),
-                          const SizedBox(width: 4),
-                          Text(
-                            '${_stock!.of(food)}',
-                            style: TextStyle(
-                              fontSize: 20,
-                              color: _stock!.of(food) == 0
-                                  ? Pixel.red
-                                  : Pixel.cream,
+              for (final food in knownFoods)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      FoodIcon(food, size: 30),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(titleCase(food))),
+                      SizedBox(
+                        width: 72,
+                        child: TextField(
+                          key: Key('stock-$food'),
+                          controller: _stockFields[food],
+                          enabled: !_saving,
+                          textAlign: TextAlign.center,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          decoration: const InputDecoration(
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 10,
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                ],
-              ),
+                    ],
+                  ),
+                ),
             ],
           ],
         ),

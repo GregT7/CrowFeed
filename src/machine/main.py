@@ -285,6 +285,7 @@ class CrowFeedApp:
             put_settings=self.put_settings,
             mock=self.mock,
             get_stock=self.get_stock,
+            put_stock=self.put_stock,
             request_restart=self.request_restart,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
@@ -325,6 +326,29 @@ class CrowFeedApp:
             stock = getattr(self.controller, "stock", None)
             if stock is None:
                 return None
+            remaining = stock.remaining()
+            return {
+                "ok": True,
+                "stock": {food: remaining.get(food, stock.starting_stock) for food in FOODS},
+                "starting_stock": stock.starting_stock,
+                "total_rewards": stock.total_rewards,
+            }
+
+    def put_stock(self, payload) -> dict:
+        with self._lock:
+            stock = getattr(self.controller, "stock", None)
+            if stock is None:
+                raise RuntimeError("stock is not available")
+            raw = payload.get("stock") if isinstance(payload, dict) else None
+            if not isinstance(raw, dict):
+                raise ValueError("stock must be an object")
+            remaining = stock.remaining()
+            for food, count in raw.items():
+                if food not in remaining:
+                    raise ValueError(f"unknown food: {food}")
+                if isinstance(count, bool) or not isinstance(count, (int, float)) or count != int(count) or int(count) < 0:
+                    raise ValueError(f"{food} must be a whole number")
+                stock.set_remaining(food, int(count))
             remaining = stock.remaining()
             return {
                 "ok": True,

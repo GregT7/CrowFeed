@@ -330,6 +330,7 @@ def create_app(
     put_settings=None,
     mock=None,
     get_stock=None,
+    put_stock=None,
     request_restart=None,
 ) -> Flask:
     """Serve these cameras and mic. shutdown_app() closes them."""
@@ -520,8 +521,19 @@ def create_app(
             return jsonify({"ok": False, "error": str(exc)}), 500
         return jsonify(saved)
 
-    @app.route("/stock")
+    @app.route("/stock", methods=["GET", "PUT"])
     def stock():
+        if request.method == "PUT":
+            if put_stock is None:
+                return jsonify({"ok": False, "error": "stock is not available"}), 503
+            payload = request.get_json(silent=True)
+            try:
+                saved = put_stock(payload)
+            except ValueError as exc:
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            except Exception as exc:
+                return jsonify({"ok": False, "error": str(exc)}), 500
+            return jsonify(saved)
         payload = get_stock() if get_stock is not None else None
         if payload is None:
             return jsonify({"ok": False, "error": "stock is not available"}), 503

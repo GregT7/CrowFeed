@@ -124,12 +124,6 @@ class SettingHelp {
       'Win Popup',
       'How many seconds the win popup stays on screen after the food drops.',
     ),
-    'starting_stock': SettingHelp(
-      'starting_stock',
-      'Starting Stock',
-      'How many servings of each food the machine holds when a game starts. '
-          'It takes effect after the game restarts.',
-    ),
     'debounce_ms': SettingHelp(
       'debounce_ms',
       'Button Debounce',

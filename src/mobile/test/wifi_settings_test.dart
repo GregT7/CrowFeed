@@ -73,7 +73,7 @@ void main() {
   testWidgets('one Save stores machine settings and the default view', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(360, 640);
+    tester.view.physicalSize = const Size(360, 980);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await saveMachineAddress('10.0.0.5');
@@ -103,7 +103,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Peanuts'), findsOneWidget);
+    expect(find.text('Peanuts'), findsWidgets);
     expect(find.text('Current Stock'), findsOneWidget);
     final sliders = tester.widgetList<Slider>(find.byType(Slider)).toList();
     expect(sliders.map((slider) => slider.max), [100, 22, 20]);
@@ -124,6 +124,8 @@ void main() {
     await tester.enterText(rolls, '8');
     final view = find.text('Game Display');
     await tester.ensureVisible(view);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -160));
     await tester.pumpAndSettle();
     await tester.tap(view);
     await tester.pumpAndSettle();

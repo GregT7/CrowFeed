@@ -23,7 +23,6 @@ const _start = MachineSettings(
     'result_pause_ms': 2000,
     'win_highlight_ms': 6000,
     'win_popup_ms': 10000,
-    'starting_stock': 10,
     'display_width': 1000,
     'display_height': 700,
     'debounce_ms': 50,
@@ -214,12 +213,12 @@ void main() {
     expect(saves, isEmpty);
     expect(restarts, 0);
 
-    await type(tester, find.byKey(const Key('input-starting_stock')), '12');
+    await type(tester, find.byKey(const Key('input-debounce_ms')), '0.1');
     await press(tester, find.text('Save'));
     await tester.tap(find.text('Restart'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(saves.single.machine['starting_stock'], 12);
+    expect(saves.single.machine['debounce_ms'], 100);
     expect(restarts, 1);
     expect(find.text('Restarting the game...'), findsOneWidget);
 

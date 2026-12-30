@@ -43,7 +43,6 @@ const timingOptions = [
 
 /// These take effect the next time the machine starts.
 const startupOptions = [
-  MachineOption('starting_stock', 'Starting Stock', 1, 1000),
   MachineOption('display_width', 'Display Width', 640, 3840),
   MachineOption('display_height', 'Display Height', 400, 2160),
   MachineOption('debounce_ms', 'Button Debounce (s)', 0, 1000),
@@ -201,6 +200,15 @@ Future<MachineSettings> saveMachineSettings(
 ) async {
   final json = await _send(machine, 'PUT', settings.toJson());
   return MachineSettings.fromJson(json);
+}
+
+/// Writes current stock with `PUT /stock` and returns what the machine stored.
+Future<MachineStock> saveMachineStock(
+  Uri machine,
+  Map<String, int> stock,
+) async {
+  final json = await _send(machine, 'PUT', {'stock': stock}, '/stock');
+  return MachineStock.fromJson(json);
 }
 
 /// Asks the machine to restart the game with `POST /restart`.

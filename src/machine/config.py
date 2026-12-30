@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -138,9 +139,9 @@ def _machine_setting(key: str, payload: dict, base: dict) -> int:
         return base[key]
     _, low, high = MACHINE_SETTINGS[key]
     value = payload[key]
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
-        raise ValueError(f"{key} must be a whole number")
-    value = int(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{key} must be a number")
+    value = int(round(value))
     # A value already in use stays valid even when it sits outside the range.
     if value != base[key] and not low <= value <= high:
         raise ValueError(f"{key} must be from {low} to {high}")

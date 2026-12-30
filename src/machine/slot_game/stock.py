@@ -41,6 +41,12 @@ class Stock:
     def remaining(self) -> dict:
         return dict(self._remaining)
 
+    def set_remaining(self, food: str, count: int) -> None:
+        """Set how many servings of [food] are left."""
+        if food not in self._remaining:
+            raise KeyError(f"unknown food: {food!r}")
+        self._remaining[food] = max(0, int(count))
+
     def is_stopped(self) -> bool:
         return not self.can_start_round()
 

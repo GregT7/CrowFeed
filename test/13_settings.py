@@ -90,6 +90,11 @@ def main() -> int:
                 "roll_count_step_ms": 0,
                 "roll_count_hold_ms": 0,
                 "debounce_ms": 0,
+                "win_rate": 75,
+                "total_reward_cutoff": 40,
+                "roll_limit": 10,
+                "foods": ["peanuts", "blueberries", "grapes", "mealworms"],
+                "win_diagonal": False,
                 "flask_host": "127.0.0.1",
                 "flask_port": port,
                 "log_path": str(log_path),
@@ -178,6 +183,25 @@ def main() -> int:
             )
             check("PUT machine settings", status == 200, str(body))
             check("applied spin_ms", app.controller.spin_ms == 3000, str(app.controller.spin_ms))
+            status, body = http_json(
+                base + "/settings",
+                method="PUT",
+                payload={"spin_ms": 7500.0, "column_stop_gap_ms": 2500.4},
+            )
+            check("PUT decimal timing", status == 200, str(body))
+            check("applied decimal spin_ms", app.controller.spin_ms == 7500, str(app.controller.spin_ms))
+            check(
+                "applied rounded gap",
+                app.controller.column_stop_gap_ms == 2500,
+                str(app.controller.column_stop_gap_ms),
+            )
+            status, body = http_json(
+                base + "/stock",
+                method="PUT",
+                payload={"stock": {"peanuts": 4, "grapes": 6}},
+            )
+            check("PUT stock", status == 200 and body.get("stock", {}).get("peanuts") == 4, str(body))
+            check("stock grapes", body.get("stock", {}).get("grapes") == 6, str(body))
             check("applied mute", app.hardware.audio.muted is True)
             saved = load_config(config_path)
             check("persisted display_width", saved.get("display_width") == 1280, str(saved.get("display_width")))
