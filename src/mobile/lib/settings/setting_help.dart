@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../format.dart';
 import '../theme.dart';
+import 'presets.dart';
 
 /// What each setting on the Settings screen does.
 class SettingHelp {
@@ -96,6 +98,10 @@ class SettingHelp {
         'You can still edit every field afterward. '
         'A later edit shows Custom.',
   );
+
+  static SettingHelp modeFor(String name) {
+    return SettingHelp('mode_$name', presetLabel(name), presetInfoText(name));
+  }
   static const buttonAction = SettingHelp(
     'button_action',
     'Button Action',

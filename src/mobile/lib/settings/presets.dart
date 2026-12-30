@@ -1,3 +1,4 @@
+import '../format.dart';
 import 'machine_settings.dart';
 
 /// Named training presets the Settings screen can fill.
@@ -68,6 +69,65 @@ final presetMaps = <String, Map<String, Object>>{
     ..._sounds(soundFlags.toSet()),
   },
 };
+
+const presetPurposes = {
+  'tray':
+      'Tray keeps the machine quiet. The crows eat peanuts from the open tray '
+      'and get used to Feed Now drops. Button presses are ignored.',
+  'button_pay':
+      'Button Pay drops the pay food as soon as the crow presses. '
+      'There is no spin. This is the press-then-food lesson.',
+  'short_slot':
+      'Short Slot keeps a 100% win rate and a short spin so the crow can '
+      'learn the reels before the full game.',
+  'full':
+      'Full uses the current slot timings and sounds. Foods stay whatever '
+      'you last saved. Win rate is the real payout chance.',
+  'custom':
+      'Custom means the saved settings no longer match a named mode. '
+      'The dialogs for named modes list the preset mapping, not later edits.',
+};
+
+String presetInfoText(String mode) {
+  final purpose = presetPurposes[mode] ?? presetPurposes['custom']!;
+  final mapped = presetMaps[mode];
+  if (mapped == null) return purpose;
+  final foods = mode == 'full'
+      ? 'foods stay as saved'
+      : [for (final food in mapped['foods'] as List) titleCase('$food')].join(', ');
+  final play = [
+    for (final key in playFlags) '${_flagLabel(key)}: ${_onOff(mapped[key] as bool)}',
+  ].join(', ');
+  final sounds = [
+    for (final key in soundFlags)
+      '${_flagLabel(key)}: ${_onOff(mapped[key] as bool)}',
+  ].join(', ');
+  return '$purpose\n\n'
+      'Button Action: ${titleCase('${mapped['button_action']}')}\n'
+      'Foods: $foods\n'
+      'Pay Food: ${titleCase('${mapped['pay_food']}')}\n'
+      'Win Rate: ${mapped['win_rate']}%\n'
+      'Spin Time: ${_seconds(mapped['spin_ms'])}\n'
+      'Column Stop Gap: ${_seconds(mapped['column_stop_gap_ms'])}\n'
+      'Result Pause: ${_seconds(mapped['result_pause_ms'])}\n'
+      'Win Highlight: ${_seconds(mapped['win_highlight_ms'])}\n'
+      'Win Popup: ${_seconds(mapped['win_popup_ms'])}\n'
+      'Roll Limit: ${mapped['roll_limit']}\n'
+      'Reward Cutoff: ${mapped['total_reward_cutoff']}\n'
+      'Play: $play\n'
+      'Sounds: $sounds';
+}
+
+String _flagLabel(String key) {
+  return titleCase(key.replaceFirst('sound_', '').replaceFirst('play_', ''));
+}
+
+String _onOff(bool on) => on ? 'On' : 'Off';
+
+String _seconds(Object? ms) {
+  final value = (ms as num).toDouble() / 1000;
+  return '${value.toStringAsFixed(value.truncateToDouble() == value ? 0 : 1)} s';
+}
 
 String presetLabel(String mode) {
   return switch (mode) {

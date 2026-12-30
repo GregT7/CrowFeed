@@ -204,6 +204,32 @@ void main() {
     expect(find.text('Settings saved.'), findsNothing);
   });
 
+  testWidgets('each mode info button opens the matching description and mapping', (
+    tester,
+  ) async {
+    await open(tester);
+    const modes = {
+      'tray': 'Tray keeps the machine quiet',
+      'button_pay': 'Button Pay drops the pay food',
+      'short_slot': 'Short Slot keeps a 100% win rate',
+      'full': 'Full uses the current slot timings',
+      'custom': 'Custom means the saved settings no longer match',
+    };
+    for (final entry in modes.entries) {
+      await tester.tap(find.byKey(Key('info-mode_${entry.key}')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('setting-help')), findsOneWidget);
+      expect(find.textContaining(entry.value), findsOneWidget);
+      if (entry.key != 'custom') {
+        expect(find.textContaining('Button Action:'), findsOneWidget);
+        expect(find.textContaining('Pay Food:'), findsOneWidget);
+        expect(find.textContaining('Win Rate:'), findsOneWidget);
+      }
+      await tester.tap(find.byKey(const Key('setting-help')));
+      await tester.pumpAndSettle();
+    }
+  });
+
   testWidgets('a preset fills the form and a later edit shows Custom', (
     tester,
   ) async {

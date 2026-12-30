@@ -769,6 +769,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       _applyPreset(mode);
                     },
             ),
+            Wrap(
+              children: [
+                for (final name in presetNames)
+                  SettingInfo(SettingHelp.modeFor(name)),
+              ],
+            ),
             const SizedBox(height: 12),
             _slider(
               help: SettingHelp.winRate,
