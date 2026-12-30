@@ -1,7 +1,7 @@
 # Minimum Viable Specification (MVS) – CrowFeed
 
 ## Goal
-Build a portable, battery-powered outdoor prototype that a crow can operate: press a large arcade-style button, watch a 3x3 slot spin on a ~5-inch display, hear audio cues, and receive food on a row or column win. A phone browser shows the live camera with synchronized microphone audio from a Flask server on the Pi. The MVP is the finish line. Stories: [US-M01](stories.md#us-m01)–[US-M24](stories.md#us-m24). A custom PCB, mobile app, and multi-camera recording are later work. Keyboard and mouse are developer tools, not MVP product requirements.
+Build a portable, battery-powered outdoor prototype that a crow can operate: press a large arcade-style button, watch a 3x3 slot spin on a ~5-inch display, hear audio cues, and receive food on a row or column win. A phone browser or the Flutter phone app shows the live camera with synchronized microphone audio from a Flask server on the Pi. The MVP is the finish line. Stories: [US-M01](stories.md#us-m01)–[US-M24](stories.md#us-m24). A custom PCB is later work. The phone app, one-food play with blanks, training presets, Feed Now, Tray and Button Pay screens, Days calendar, and multi-camera recording are implemented on the 1.2.0 machine. Keyboard and mouse are developer tools, not MVP product requirements.
 
 ## Constraints
 ### C-1 Deployment and Build

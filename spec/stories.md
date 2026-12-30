@@ -88,7 +88,7 @@ As the operator, I want multiple cameras and a way to choose which view is main 
 As the operator, I want one record button that starts recording and a second press that stops it, capturing every camera view.
 
 ### US-L04
-As the operator, I want each recording stored as a folder whose icon is a still from the main recording.
+As the operator, I want each recording stored as a folder whose still sits on the folder icon, and I want to delete a finished folder.
 
 ### US-L05
 As the operator, I want that folder to hold each camera recording, microphone, speaker output, screen recording, and logs, with speaker audio stored so it can sync to the video.
@@ -112,10 +112,10 @@ As the operator, I want a passworded Pi Wi-Fi network, operator-only SSH, and a 
 As the operator, I want session data stored in SQLite on the Pi.
 
 ### US-L12
-As the operator, I want live, filterable logs in the app, including Pi temperature, free memory, and events.
+As the operator, I want live, filterable logs in the app, including Pi temperature, free memory, and events. I also want a Days calendar with month switching and a note for each day.
 
 ### US-L13
-As the operator, I want a startup health test with green check or red X per part, and those icons should filter the logs. Setup should also show visual and log output so I can confirm each part works.
+As the operator, I want a startup health test with green check or red X per part, including the Raspberry Pi, and I want that part’s logs to open on the Health page. Setup should also show visual and log output so I can confirm each part works.
 
 ### US-L14
 As the operator, I want a custom PCB and a forward-facing USB-C charge port.

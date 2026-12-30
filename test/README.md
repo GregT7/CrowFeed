@@ -21,7 +21,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 12. `python test/12_pi_parts.py` — interactive Pi part checker; one device at a time, including servo motion and a wait for a button press. Prints skip and exits 0 off-Pi. Use `--part display|speaker|button|camera|mic|servo` to retest one part. On this PC: `python test/12_pi_parts.py --mock --yes`.
 13. `python test/13_recordings.py` — record start/stop, folder list, rename, fetch, preview, and playback
 14. `python test/13_sqlite_logs.py` — SQLite events, JSONL still written, `/logs` filters and stats
-15. `python test/13_health.py` — `GET /health` stays the live-view probe; `GET /health/parts` reports display, speaker, button, camera, mic, and servo.
+15. `python test/13_health.py` — `GET /health` stays the live-view probe; `GET /health/parts` reports display, speaker, button, camera, mic, servo, and Pi.
 16. `python test/13_settings.py` — the machine reads and writes operator settings over HTTP
 17. `python test/13_wifi_ssh.py` — mock hotspot store and operator-only SSH status; responses never include the Wi-Fi password or a private key
 18. `python test/14_live_logs.py` — mock laptop streams live events, temperature, and free memory
@@ -34,6 +34,12 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 25. `python test/20_feed_now.py` — Feed Now drops a chosen food and logs `feed_now`
 26. `python test/21_presets.py` — named presets match saved settings, or mode is custom
 27. `python test/22_icon.py` — launcher icons are square and full-bleed
+28. `python test/23_realtime_video.py` — live MJPEG arrives at the new camera rate
+29. `python test/24_training_screens.py` — Tray and Button Pay show one large food
+30. `python test/25_feed_lock.py` — Feed Now stays locked during a drop
+31. `python test/26_live_session.py` — `/session` reports session number, time, and Feed Now totals
+32. `python test/27_delete_recording.py` — `POST /recordings/delete` removes a finished folder
+33. `python test/28_cabinet.py` — darker cabinet, cooler mealworm, darker win fills
 
 ## Full mock suite
 

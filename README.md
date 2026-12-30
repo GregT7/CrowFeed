@@ -1,8 +1,8 @@
 # CrowFeed
 
-CrowFeed is a crow-operated 3x3 slot machine. A button press spins four food symbols, row or column wins highlight and dispense a serving, and a phone browser can watch the live camera with microphone audio.
+CrowFeed is a crow-operated training machine. Named presets move from Tray and Button Pay to Short Slot and Full. One selected food plays with blanks on the reels. A button press follows `button_action`, Feed Now drops a chosen food from the phone, and the Flutter app watches live cameras and the game display with microphone audio.
 
-This repository contains the MVP Python service and the start of a phone app. Hardware assembly notes live in `spec/`. Pi install notes live in `deploy/README.md`.
+This repository contains the machine Python service and the phone app. Hardware assembly notes live in `spec/`. Pi install notes live in `deploy/README.md`.
 
 ## Layout
 
@@ -17,7 +17,7 @@ src/machine/         the machine's Python program
   live_view/         the Flask site that streams the cameras and mic, and records them
   network/           passworded hotspot and operator-only SSH helpers
   pi/                the real display, speaker, camera, mic, button and servo
-src/mobile/          the Flutter phone app; live view, recordings, logs, health, and settings
+src/mobile/          the Flutter phone app; live view, recordings, logs, days, health, and settings
 test/                tests, run in number order
   mocks/             stand-ins for the Pi devices, used by --mock and the tests
 assets/              art and sounds
@@ -37,7 +37,11 @@ The slot game and the live view do not use each other. `test/00_structure.py` ch
 - Each session has `roll_limit` rolls, shown as coins in the header and counted out before every roll
 - Start animation and sound on boot, end animation and sound after the last roll
 - Busy lock during a round, JSONL event log, out-of-food visual and sound
-- Flask phone live view with synced mic audio
+- One-food play with blanks when fewer foods are selected
+- Named presets: Tray, Button Pay, Short Slot, and Full
+- Tray shows one large still food; Button Pay drops `pay_food` on a press
+- Feed Now from Live drops a chosen food and locks while the drop runs
+- Flask and phone live view with synced mic audio, streamed in real time
 - systemd unit so the Pi starts the service on boot
 
 ## Windows bench run
@@ -96,7 +100,7 @@ Run the incremental suite from the repo root:
 python test/run_all.py
 ```
 
-That runs `test/00_structure.py` through `test/10_full_mock_session.py` and `test/13_wifi_ssh.py`, and stops at the first failure. Order and purpose are listed in `test/README.md`.
+That runs the incremental suite through the current ticket tests and stops at the first failure. Order and purpose are listed in `test/README.md`.
 
 Pi hardware smoke (skips automatically off-Pi):
 
@@ -114,7 +118,7 @@ On this PC, dry-run that checker with `--mock --yes`.
 
 ## Phone app
 
-The app is later work, not part of the MVP. See `src/mobile/README.md` to run and test it.
+The Flutter phone app is real. Live auto-connects on the current Wi-Fi, Recordings can delete a folder, Days stores a feeding calendar with day notes, and Health keeps each part’s logs on the Health page. See `src/mobile/README.md` to run and test it.
 
 ## Raspberry Pi
 

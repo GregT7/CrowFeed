@@ -3,7 +3,7 @@
 
 **Confirmed MVP:** outdoor portable machine; 3x3 vertical reels; idle columns stay still; row/column wins only; editable `win_rate` (default 75), `total_reward_cutoff`, and `roll_limit`; rolls left shown and counted before each roll; start and end animations; multi-food wins; rectangle highlight, then win squares; red X on a loss; peanuts, blueberries, grapes, mealworms; 10 servings each; empty foods leave the reels; the roll limit, the cutoff, or fewer than two foods stops the machine; out-of-food visual and sound; four hopper-gate servo dispensers with metering pockets; ~5-inch HDMI display; speaker and amplifier cues; microphone synced to phone live camera on Wi-Fi; one CSI Camera Module 3 Wide; 3D-printed enclosure; arcade button; battery power; Flask live-view server.
 
-**Later:** mobile app, multi-camera USB hub, recording folders, custom PCB, forward USB-C charge port, VNC/desktop control, field hardening.
+**Later:** custom PCB, forward USB-C charge port, VNC/desktop control, field hardening. The Flutter phone app, training presets, one-food play with blanks, Feed Now, and recording folders are in the 1.2.0 software.
 
 **Assumptions:** daytime / fair-weather sessions; camera 0–50°C dry; local Wi-Fi or Pi hotspot; slot symbols are the four foods; one winning line awards one serving; stock counted from successful dispenses; `total_reward_cutoff` 40, the full stock; final `roll_limit` unresolved, 10 for now; owned Hosyond 5-inch display nits unpublished.
 
@@ -11,7 +11,8 @@ GitHub’s Mermaid preview uses text labels so the diagrams still preview on Git
 
 ## MVP vs Later
 - **MVP:** crow-operated slot with audio, mic, ~5-inch display, one ribbon camera, Flask phone-browser live view.
-- **Later:** everything in [Later Design](#later-design). Stories: [`stories.md`](stories.md). Tickets: [`sprint.md`](sprint.md).
+- **Phone app and training machine:** Flutter app, Tray and Button Pay screens, Feed Now, Days, and recording folders.
+- **Later:** remaining hardware hardening in [Later Design](#later-design). Stories: [`stories.md`](stories.md). Tickets: [`sprint.md`](sprint.md).
 
 ## MVP Hardware Architecture Diagram
 _Description:_ Camera, button, USB mic, speaker, 5-inch display, and four hopper-gate servos sit around the Pi Zero 2 W. The MakerSpot OTG hub plugs into the Pi USB data port. The USB mic reaches that hub through the USB-A extension cable. The phone reaches the Flask server over Wi-Fi.
@@ -302,11 +303,15 @@ Compatibility:
 - Keyboard, mouse, OS flashing, soldering, and SD flashing are developer setup
 
 ## Later Design
-These pieces belong in the full machine and stay out of MVP. Stories US-L01–US-L24.
+These pieces belong in the full machine. The phone app and recording folders are implemented on 1.2.0. Hardware hardening stays later. Stories US-L01–US-L24.
 
-### Mobile app (later)
-- Live view, record start/stop, file manager, settings, health test, filtered logs, SSH/terminal, export to phone photos
-- Settings: `win_rate`, food selection, winning rules including optional diagonal, `total_reward_cutoff`, auto-combined export
+### Mobile app
+The Flutter app in `src/mobile/` is the operator phone app.
+- Live view with auto-connect, Try Again, manual Connect, Feed Now, recording, and a logs overlay
+- Record start/stop, file manager, combined video, and folder delete
+- Settings for presets, `button_action`, foods, `pay_food`, win rate, timings, play flags, and sounds
+- Health check with part logs on the Health page, including the Raspberry Pi
+- Days calendar with month switching and day notes
 - Passworded Pi Wi-Fi; operator-only SSH; app stores a private key
 - SQLite on the Pi
 

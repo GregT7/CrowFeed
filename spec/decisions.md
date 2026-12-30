@@ -171,7 +171,7 @@ All code is in `src/`, split by system. `src/machine/` is the Python program, wi
 
 ## 2026-12-28 22:10 — Phone app in Flutter
 
-The phone app is a Flutter app in `src/mobile/`, for iPhone and Android, with the ID `com.gregt7.crowfeed`. It has placeholder screens for the live view, recordings, settings, logs and health. The app stays later work, not MVP. iPhone builds run on a macOS cloud agent, because development is on Windows.
+The phone app is a Flutter app in `src/mobile/`, for iPhone and Android, with the ID `com.gregt7.crowfeed`. It has real screens for live view, recordings, settings, logs, days, and health. iPhone builds run on a macOS cloud agent, because development is on Windows.
 
 ## 2026-12-29 01:05 — Four hopper-gate servos and serving sizes
 
@@ -186,6 +186,10 @@ GPIO: keep button 17 and I2S 18/19/21. Default servo pins in `config.json`: pean
 ## 2026-12-29 17:44 — Drop gambling-enable mode
 
 Remove the later gambling-enable mode (US-L22, R-10.24) that would turn the roll count on or off or count completed rolls. The MVP count of remaining rolls stays.
+
+## 2026-12-30 — Training machine and phone app 1.2.0
+
+The machine follows `button_action`, not the preset name. Tray and Button Pay show one large still food. One selected food plays with blanks. Feed Now drops a chosen food and locks while the drop runs. The phone app is real: Live streams in real time, Days keeps a calendar with day notes, Health keeps part logs on Health, and a finished recording folder can be deleted.
 
 ## Unresolved questions
 

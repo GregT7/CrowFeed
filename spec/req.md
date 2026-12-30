@@ -82,7 +82,7 @@ Specify the full CrowFeed machine: MVP behavior for the crow-operated 3x3 slot, 
 - R-7.10: Camera Module 3 Wide needs a Pi Zero 22-to-15 pin cable. The module does not include that cable. (Confirmed)
 - R-7.11: Camera capture and live view use libcamera / picamera2. (Confirmed)
 - R-7.12: Camera is rated 0–50°C dry. (Assumption)
-- R-7.13: Phone live view uses local Wi-Fi or a Pi hotspot. Flask serves that browser view. No cloud and no custom phone app for MVP. (Confirmed)
+- R-7.13: Phone live view uses local Wi-Fi or a Pi hotspot. Flask serves that view. No cloud. The Flutter phone app watches the same live streams. (Confirmed)
 - R-7.14: MVP uses one CSI camera. Later multi-camera uses a USB hub; a second Pi is allowed if Zero 2 W load or FPS suffers. (Confirmed)
 
 ## R-8 Software
@@ -90,7 +90,7 @@ Specify the full CrowFeed machine: MVP behavior for the crow-operated 3x3 slot, 
 - R-8.18: Flask serves the MVP phone-browser live view and synchronized microphone audio. (Confirmed)
 - R-8.11: systemd starts the service on boot. (Confirmed)
 - R-8.12: Local event log records timestamp, grid result, winning lines, foods dispensed, remaining stock, total rewards, rolls left, and button presses ignored during a round or stop. (Confirmed)
-- R-8.13: Phone browser shows the live camera view with synchronized microphone audio. (Confirmed)
+- R-8.13: Phone browser or the Flutter phone app shows the live camera view with synchronized microphone audio. (Confirmed)
 - R-8.14: During a round the button is locked. Extra presses do not start another round; they play the busy sound and are logged. Presses during the roll count are only logged. (Confirmed)
 - R-8.15: Config holds `win_rate`, `total_reward_cutoff`, and `roll_limit` as easily editable variables. (Confirmed)
 - R-8.16: Display assets cover the four foods, win outline, lose, and out-of-food states. (Confirmed)

@@ -16,7 +16,7 @@ These are the original target bullets from the proposal and stack definitions. T
 - Designed and assembled a 3D-printed prototype enclosure with a crow-usable opening, crow-facing mic and speaker, module and breadboard electronics, and a portable rechargeable battery so the machine stays on while switched on.
 - Used already-owned hardware first: headerless Pi Zero 2 W, Camera Module 3 Wide, Pi Zero 22-to-15 pin camera cable, 32GB+ microSD card, Hiwonder LFD-01M servo, 98Wh power bank, 5-inch HDMI display, keyboard, and mouse.
 
-Later full-design work such as the mobile app, multi-camera recording, and custom PCB is not an MVP resume claim.
+The Flutter phone app and training modes exist in the repository. Resume claims stay unclaimed until field evidence exists. Custom PCB work is still later.
 
 ## Section 2: Completed work (evidence-backed)
 None yet. No implementation, test pass, or field demonstration is claimed.

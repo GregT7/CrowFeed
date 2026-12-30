@@ -42,8 +42,8 @@ Goal: crows hear game state; the phone sees live video with synced mic audio.
 | CF-15 | US-M12, US-M13 | M-4.10, M-4.11, R-8.13, R-8.18 | Flask phone-browser live view with synced microphone audio |
 | CF-16 | US-M03, US-M20 | M-1.12, R-8.11 | Boot to idle display and MVP field session |
 
-## Sprint 4 — Later app, recording, and cameras
-Goal: mobile app and multi-camera recording. Not MVP.
+## Sprint 4 — Phone app, recording, and cameras
+Goal: the Flutter phone app and multi-camera recording. The app is implemented on 1.2.0, including Live, Recordings, Logs, Days, Health, and Settings.
 
 | Ticket | Story | Reqs | Work |
 | --- | --- | --- | --- |
