@@ -12,3 +12,5 @@ The machine hardware stays the same. A training mode is only a preset. Picking o
 **Feed Now** on Live: pick peanuts, blueberries, grapes, or mealworms, then drop that food. The picker defaults to peanuts. You decide when to drop.
 
 Stay on Tray until the crows eat peanuts from the tray and wait through a Feed Now drop. Stay on Button Pay until they press on their own. Then Short Slot, then Full. Add the other foods after they already use the machine.
+
+The Game Display follows `button_action`, not the preset name. Tray shows a dark screen and one large still `pay_food` picture, with no reels, roll count, win, or lose, and button presses stay ignored. Button Pay shows the same large still food while idle; after a press the food scales up, drops, then returns to the idle food, with no spin, red X, or reels. Short Slot and Full keep the slot screens.

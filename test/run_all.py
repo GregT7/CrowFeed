@@ -38,6 +38,7 @@ TESTS = [
     "21_presets.py",
     "22_icon.py",
     "23_realtime_video.py",
+    "24_training_screens.py",
 ]
 
 

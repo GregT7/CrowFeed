@@ -46,6 +46,12 @@ class _NullDisplay:
     def show_end(self, progress) -> None:
         return None
 
+    def show_tray(self, food) -> None:
+        return None
+
+    def show_pay(self, food, progress=0.0) -> None:
+        return None
+
     def close(self) -> None:
         return None
 
@@ -361,9 +367,17 @@ class RoundController:
             self.display.show_end(1.0)
             return
         stopped = self.stock.is_stopped()
-        self.display.show_idle(self.grid, self.stock.remaining(), stopped)
         if stopped:
+            self.display.show_idle(self.grid, self.stock.remaining(), stopped)
             self.display.show_out_of_food(False)
+            return
+        if self.button_action == "none" and hasattr(self.display, "show_tray"):
+            self.display.show_tray(self.pay_food)
+            return
+        if self.button_action == "pay" and hasattr(self.display, "show_pay"):
+            self.display.show_pay(self.pay_food, 0.0)
+            return
+        self.display.show_idle(self.grid, self.stock.remaining(), stopped)
 
     def _out_of_rolls_only(self) -> bool:
         """The rolls ran out but there is still food, so don't claim it is empty."""
@@ -452,6 +466,9 @@ class RoundController:
             if self.servo is not None:
                 success = bool(self.servo.dispense(food))
             if success:
+                if hasattr(self.display, "show_pay"):
+                    pay_ms = 700 if self.spin_ms > 0 or self.result_pause_ms else 0
+                    self._animate(lambda progress: self.display.show_pay(food, progress), pay_ms)
                 self._play("drop")
                 self.stock.apply_dispense(food)
                 self.last_foods_dispensed.append(food)

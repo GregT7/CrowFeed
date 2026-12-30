@@ -96,6 +96,12 @@ class SlotWindow:
     def show_idle(self, grid, stock, stopped) -> None:
         self._show(self.renderer.render_idle, grid, stock, stopped)
 
+    def show_tray(self, food) -> None:
+        self._show(self.renderer.render_tray, food)
+
+    def show_pay(self, food, progress=0.0) -> None:
+        self._show(self.renderer.render_pay, food, progress)
+
     def show_spin(self, frame_state) -> None:
         self._spin.start(frame_state)
 

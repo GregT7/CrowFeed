@@ -192,6 +192,8 @@ class SlotRenderer:
         self.height = int(height)
         self.surface = self.pygame.Surface((self.width, self.height))
         self.last_state = None
+        self.last_food = None
+        self.last_pay_progress = 0.0
         self.last_grid = None
         self.last_winning_lines: list[dict] = []
         self.last_win_rects: list[tuple[int, int, int, int]] = []
@@ -539,6 +541,39 @@ class SlotRenderer:
             pygame.draw.rect(self.surface, LINE_COLORS[i % len(LINE_COLORS)][0], square, width=14)
             image = pygame.transform.scale(self._art[line["food"]], (icon, icon))
             self.surface.blit(image, image.get_rect(center=square.center))
+
+    def render_food(self, food, state: str, progress: float = 0.0) -> None:
+        """Dark tray screen with one large still food. Pay scales and drops it."""
+        name = str(food or FOODS[0])
+        if name not in self._art:
+            name = FOODS[0]
+        progress = max(0.0, min(1.0, float(progress)))
+        self.last_state = state
+        self.last_food = name
+        self.last_pay_progress = progress
+        self.last_grid = None
+        self.last_winning_lines = []
+        self.last_win_rects = []
+        self._fill((10, 8, 8))
+        scale = 1.0
+        drop = 0.0
+        if state == "pay" and progress > 0:
+            if progress < 0.45:
+                scale = 1.0 + 0.4 * (progress / 0.45)
+            else:
+                scale = 1.4
+                drop = (progress - 0.45) / 0.55
+        side = int(min(self.width, self.height) * 0.62 * scale)
+        image = self.pygame.transform.scale(self._art[name], (side, side))
+        y = self.height // 2 + int(drop * self.height * 0.55)
+        self.surface.blit(image, image.get_rect(center=(self.width // 2, y)))
+
+    def render_tray(self, food) -> None:
+        self.render_food(food, "tray", 0.0)
+
+    def render_pay(self, food, progress: float = 0.0) -> None:
+        state = "pay" if float(progress or 0) > 0 else "pay_idle"
+        self.render_food(food, state, progress)
 
     def render_idle(self, grid, stock, stopped) -> None:
         grid = as_grid(grid)
