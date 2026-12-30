@@ -96,6 +96,7 @@ def main() -> int:
                 "log_path": str(log_path),
                 "foods": ["peanuts"],
                 "starting_stock": 2,
+                "feed_lock_s": 0,
             }
         )
         app = CrowFeedApp(cfg, mock=True, enable_flask=True, headless=True, config_path=config_path)

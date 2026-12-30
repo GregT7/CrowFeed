@@ -39,6 +39,7 @@ TESTS = [
     "22_icon.py",
     "23_realtime_video.py",
     "24_training_screens.py",
+    "25_feed_lock.py",
 ]
 
 

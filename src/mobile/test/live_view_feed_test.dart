@@ -45,6 +45,12 @@ void main() {
     await tester.tap(find.byKey(const Key('feed-drop')));
     await tester.pumpAndSettle();
     expect(dropped, ['peanuts']);
+    expect(
+      tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.restaurant)).onPressed,
+      isNull,
+    );
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('Feed Now'));
     await tester.pumpAndSettle();

@@ -136,6 +136,9 @@ class RoundController:
         self.roll_count_hold_ms = int(config.get("roll_count_hold_ms", timeline.COUNT_HOLD_S * 1000)) if live else 0
         self.lock_during_sound = bool(config.get("lock_during_sound", live))
         self._sound_until = 0.0
+        self.feed_lock_s = float(config.get("feed_lock_s", 3.0))
+        self._dropping = False
+        self._drop_lock_until = 0.0
         self.roll_limit = max(0, int(config.get("roll_limit", 10)))
         self.rolls_left = self.roll_limit
         # Called while a round waits. The app uses it to keep handling window
@@ -288,28 +291,51 @@ class RoundController:
         self.display.set_rolls(self.rolls_left, self.roll_limit)
         self._show_resting()
 
+    def feed_locked(self) -> bool:
+        return self._dropping or time.monotonic() < self._drop_lock_until
+
+    def _begin_drop(self) -> None:
+        self._dropping = True
+
+    def _end_drop(self) -> None:
+        self._dropping = False
+        self._drop_lock_until = time.monotonic() + max(0.0, self.feed_lock_s)
+
     def feed_now(self, food: str) -> dict:
         """Drop one serving of [food] from Live, without a spin or a roll."""
         if food not in FOODS:
             raise ValueError(f"unknown food: {food}")
+        if self.feed_locked():
+            return {
+                "ok": False,
+                "food": food,
+                "busy": True,
+                "empty": False,
+                "error": "busy",
+                "remaining_stock": self.stock.remaining(),
+            }
         remaining = self.stock.remaining().get(food, 0)
         if remaining <= 0:
             self.display.show_out_of_food(True)
             self._play("out_of_food")
             self._log("feed_now", foods_dispensed=[], extra_food=food, empty=True)
             return {"ok": False, "food": food, "empty": True, "remaining_stock": self.stock.remaining()}
-        success = True
-        if self.servo is not None:
-            success = bool(self.servo.dispense(food))
-        if not success:
-            return {"ok": False, "food": food, "empty": False, "remaining_stock": self.stock.remaining()}
-        self._play("drop")
-        self.stock.apply_dispense(food)
-        self.last_foods_dispensed = [food]
-        self._log("feed_now", foods_dispensed=[food], extra_food=food, empty=False)
-        if self.state in ("idle", "stopped"):
-            self._show_resting()
-        return {"ok": True, "food": food, "empty": False, "remaining_stock": self.stock.remaining()}
+        self._begin_drop()
+        try:
+            success = True
+            if self.servo is not None:
+                success = bool(self.servo.dispense(food))
+            if not success:
+                return {"ok": False, "food": food, "empty": False, "remaining_stock": self.stock.remaining()}
+            self._play("drop")
+            self.stock.apply_dispense(food)
+            self.last_foods_dispensed = [food]
+            self._log("feed_now", foods_dispensed=[food], extra_food=food, empty=False)
+            if self.state in ("idle", "stopped"):
+                self._show_resting()
+            return {"ok": True, "food": food, "empty": False, "remaining_stock": self.stock.remaining()}
+        finally:
+            self._end_drop()
 
     def force_next_grid(self, grid) -> None:
         """Bench helper: the next round settles on this 3x3 grid, if stock can pay it."""
@@ -466,13 +492,17 @@ class RoundController:
             if self.servo is not None:
                 success = bool(self.servo.dispense(food))
             if success:
-                if hasattr(self.display, "show_pay"):
-                    pay_ms = 700 if self.spin_ms > 0 or self.result_pause_ms else 0
-                    self._animate(lambda progress: self.display.show_pay(food, progress), pay_ms)
-                self._play("drop")
-                self.stock.apply_dispense(food)
-                self.last_foods_dispensed.append(food)
-                self._log("dispense", foods_dispensed=list(self.last_foods_dispensed))
+                self._begin_drop()
+                try:
+                    if hasattr(self.display, "show_pay"):
+                        pay_ms = 700 if self.spin_ms > 0 or self.result_pause_ms else 0
+                        self._animate(lambda progress: self.display.show_pay(food, progress), pay_ms)
+                    self._play("drop")
+                    self.stock.apply_dispense(food)
+                    self.last_foods_dispensed.append(food)
+                    self._log("dispense", foods_dispensed=list(self.last_foods_dispensed))
+                finally:
+                    self._end_drop()
             self._log("round_win", foods_dispensed=list(self.last_foods_dispensed))
         self._wait_for_sound()
         if self.is_stopped():
@@ -571,15 +601,19 @@ class RoundController:
             if self.servo is not None:
                 success = bool(self.servo.dispense(food))
             if success:
-                self._play("drop")
-                self.stock.apply_dispense(food)
-                self.last_foods_dispensed.append(food)
-                self._log(
-                    "dispense",
-                    grid=self.grid,
-                    winning_lines=wins,
-                    foods_dispensed=list(self.last_foods_dispensed),
-                )
+                self._begin_drop()
+                try:
+                    self._play("drop")
+                    self.stock.apply_dispense(food)
+                    self.last_foods_dispensed.append(food)
+                    self._log(
+                        "dispense",
+                        grid=self.grid,
+                        winning_lines=wins,
+                        foods_dispensed=list(self.last_foods_dispensed),
+                    )
+                finally:
+                    self._end_drop()
             # Several foods drop one at a time, so each one is seen and heard.
             self._wait_and_poll(self.drop_gap_ms if line is not wins[-1] else 0)
         self._log(

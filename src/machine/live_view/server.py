@@ -536,6 +536,8 @@ def create_app(
             return jsonify({"ok": False, "error": str(exc)}), 400
         except Exception as exc:
             return jsonify({"ok": False, "error": str(exc)}), 500
+        if saved.get("busy"):
+            return jsonify(saved), 409
         status = 200 if saved.get("ok", True) or saved.get("empty") else 409
         return jsonify(saved), status
 

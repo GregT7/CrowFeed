@@ -44,10 +44,12 @@ Future<void> feedMachine(Uri machine, String food) async {
     }
     if (response.statusCode != HttpStatus.ok || decoded['ok'] != true) {
       throw HttpException(
-        decoded['error'] as String? ??
-            (decoded['empty'] == true
-                ? 'That food is empty.'
-                : 'feed returned ${response.statusCode}'),
+        decoded['busy'] == true
+            ? 'The machine is busy dropping food.'
+            : decoded['error'] as String? ??
+                  (decoded['empty'] == true
+                      ? 'That food is empty.'
+                      : 'feed returned ${response.statusCode}'),
         uri: machine,
       );
     }
@@ -109,6 +111,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   bool _recordBusy = false;
   String? _recordError;
   bool _feeding = false;
+  Timer? _feedLock;
   String _feedFood = 'peanuts';
   bool _pickingFood = false;
   String? _feedError;
@@ -149,6 +152,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   @override
   void dispose() {
     _disconnect();
+    _feedLock?.cancel();
     _closeRecorder();
     _lifecycle.dispose();
     _address.dispose();
@@ -330,7 +334,10 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       if (!mounted) return;
       setState(() => _feedError = error.toString());
     } finally {
-      if (mounted) setState(() => _feeding = false);
+      _feedLock?.cancel();
+      _feedLock = Timer(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _feeding = false);
+      });
     }
   }
 
