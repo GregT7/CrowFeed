@@ -9,7 +9,14 @@ from typing import Any, Optional, Sequence
 
 import pygame
 
-from assets import ensure_assets, food_path, lose_path, out_of_food_path, win_outline_path
+from assets import (
+    ensure_assets,
+    food_path,
+    lose_path,
+    out_of_food_path,
+    small_food_path,
+    win_outline_path,
+)
 from slot_game import timeline
 from slot_game.slot import FOODS
 from slot_game.timeline import MAX_ROLL_COINS
@@ -19,7 +26,7 @@ DISPLAY_HEIGHT = 600
 
 BG = (28, 14, 10)
 PANEL = (62, 32, 16)
-CELL_BG = (248, 236, 210)
+CELL_BG = (18, 14, 14)
 CELL_BORDER = (168, 112, 36)
 IDLE_ACCENT = (232, 188, 64)
 SPIN_ACCENT = (255, 214, 72)
@@ -29,12 +36,12 @@ EMPTY_ACCENT = (230, 48, 48)
 LOSE_RED = (226, 24, 24)
 TEXT = (255, 244, 214)
 MUTED = (196, 164, 112)
-WOOD = (112, 62, 28)
-WOOD_DARK = (62, 32, 16)
+WOOD = (82, 44, 20)
+WOOD_DARK = (42, 22, 11)
 GOLD = (232, 188, 64)
 GOLD_LT = (255, 230, 140)
 CREAM = (255, 244, 214)
-REEL_BG = (248, 236, 210)
+REEL_BG = (18, 14, 14)
 INK = (36, 22, 12)
 GLASS = (255, 255, 255)
 
@@ -239,7 +246,7 @@ class SlotRenderer:
         lose = pygame.image.load(str(lose_path())).convert_alpha()
         self._images["lose"] = pygame.transform.scale(lose, (520, 120))
         empty = pygame.image.load(str(out_of_food_path())).convert_alpha()
-        self._images["out_of_food"] = pygame.transform.scale(empty, (720, 280))
+        self._images["out_of_food"] = pygame.transform.scale(empty, (720, 336))
         self._drum_size = size
         self._drum_images = {}
         self._art = {}
@@ -248,12 +255,23 @@ class SlotRenderer:
             self._art[food] = art
             # Prescale every squash height so spinning never scales mid-frame.
             self._drum_images[food] = [
-                pygame.transform.smoothscale(art, (size, height)) for height in range(1, size + 1)
+                pygame.transform.scale(art, (size, height)) for height in range(1, size + 1)
             ]
         self._drum_shade = self._make_drum_shade()
         self._icons = {
-            food: pygame.transform.scale(self._images[food], (42, 42)) for food in FOODS
+            food: pygame.transform.scale(
+                pygame.image.load(str(small_food_path(food))).convert_alpha(), (66, 66)
+            )
+            for food in FOODS
         }
+        self._coins = {}
+        self._shutter_size = min(200, self.width // 5)
+        self._shutter_art = {
+            (food, side): pygame.transform.scale(self._art[food], (side, side))
+            for food in FOODS
+            for side in range(2, self._shutter_size + 30, 2)
+        }
+        self._texts = {}
 
     def snapshot_hash(self) -> str:
         raw = self.pygame.image.tostring(self.surface, "RGB")
@@ -267,9 +285,27 @@ class SlotRenderer:
         self.surface.fill(color)
 
     def _pixel_text(self, text: str, size: int, color, scale: int = 2):
+        key = (text, size, tuple(color), scale)
+        cached = self._texts.get(key)
+        if cached is None:
+            if len(self._texts) > 256:
+                self._texts.clear()
+            cached = self._texts[key] = self._render_text(text, size, color, scale)
+        return cached
+
+    def _render_text(self, text: str, size: int, color, scale: int):
         pygame = self.pygame
         font = pygame.font.Font(None, max(12, size // scale))
-        raw = font.render(text, False, color)
+        font.set_bold(True)
+        # Lay glyphs out one by one with a little extra space between them.
+        glyphs = [(font.render(ch, False, color), font.metrics(ch)[0][4] if font.metrics(ch)[0] else 0) for ch in text]
+        width = sum(advance + 1 for _, advance in glyphs) + font.get_height()
+        raw = pygame.Surface((max(1, width), font.get_height()), pygame.SRCALPHA)
+        x = 0
+        for glyph, advance in glyphs:
+            raw.blit(glyph, (x, 0))
+            x += advance + 1
+        raw = raw.subsurface((0, 0, max(1, x), raw.get_height())).copy()
         if scale <= 1:
             return raw
         return pygame.transform.scale(raw, (raw.get_width() * scale, raw.get_height() * scale))
@@ -285,8 +321,10 @@ class SlotRenderer:
         # The bulbs look like small coins, so they give way to the roll counter.
         for i in range(16 if self.rolls is None else 0):
             x = 28 + i * 62
-            pygame.draw.circle(self.surface, GOLD if i % 2 == 0 else accent, (x, 18), 6)
-            pygame.draw.circle(self.surface, GOLD_LT, (x, 18), 3)
+            color = GOLD if i % 2 == 0 else accent
+            pygame.draw.rect(self.surface, color, (x - 6, 15, 12, 6))
+            pygame.draw.rect(self.surface, color, (x - 3, 12, 6, 12))
+            pygame.draw.rect(self.surface, GOLD_LT, (x - 3, 15, 6, 6))
 
     def _header(self, title: str, accent) -> None:
         self._draw_cabinet(accent)
@@ -297,15 +335,33 @@ class SlotRenderer:
 
     def _draw_coin(self, x: float, y: float, radius: int, lit: bool) -> None:
         """A gold coin for a roll left, or the empty hole of a used one."""
-        circle = self.pygame.draw.circle
-        center = (int(x), int(y))
-        if lit:
-            circle(self.surface, INK, center, radius)
-            circle(self.surface, GOLD, center, radius * 9 // 10)
-            circle(self.surface, GOLD_LT, center, radius * 6 // 10)
-        else:
-            circle(self.surface, WOOD, center, radius)
-            circle(self.surface, INK, center, radius * 8 // 10)
+        key = (radius, lit)
+        coin = self._coins.get(key)
+        if coin is None:
+            coin = self._coins[key] = self._make_coin(radius, lit)
+        self.surface.blit(coin, coin.get_rect(center=(int(x), int(y))))
+
+    def _make_coin(self, radius: int, lit: bool):
+        pygame = self.pygame
+        cells = 12
+        coin = pygame.Surface((cells, cells), pygame.SRCALPHA)
+        for cy in range(cells):
+            for cx in range(cells):
+                dx, dy = cx - 5.5, cy - 5.5
+                d = math.hypot(dx, dy)
+                if d > 6:
+                    continue
+                if lit:
+                    color = INK if d > 5 else GOLD if d > 3.4 else GOLD_LT
+                    if 3.4 < d <= 5 and dx + dy > 3:
+                        color = (196, 140, 32)
+                    if (cx, cy) in ((3, 3), (4, 3), (3, 4)):
+                        color = CREAM
+                else:
+                    color = WOOD if d > 4.8 else INK
+                coin.set_at((cx, cy), color)
+        side = max(cells, radius * 2)
+        return pygame.transform.scale(coin, (side, side))
 
     def _draw_header_rolls(self, left: int, total: int) -> None:
         label = self._pixel_text(f"ROLLS {left}", 40, GOLD_LT, scale=2)
@@ -326,10 +382,10 @@ class SlotRenderer:
         for i, food in enumerate(FOODS):
             icon = self._icons[food]
             x = i * slot_w + 28
-            self.surface.blit(icon, (x, top + 22))
+            self.surface.blit(icon, (x, top + 13))
             count = stock.get(food, 0)
-            text = self._pixel_text(f"{count}", 36, CREAM if count else EMPTY_ACCENT, scale=2)
-            self.surface.blit(text, (x + 50, top + 30))
+            text = self._pixel_text(f"{count}", 54, CREAM if count else EMPTY_ACCENT, scale=3)
+            self.surface.blit(text, (x + 76, top + 46 - text.get_height() // 2))
         if message:
             hint = self._pixel_text(message, 28, accent, scale=2)
             self.surface.blit(hint, ((self.width - hint.get_width()) // 2, top - hint.get_height() - 6))
@@ -346,10 +402,11 @@ class SlotRenderer:
         height = 3 * self.cell_h
         shade = pygame.Surface((self.cell_w, height), pygame.SRCALPHA)
         edge = 1.0 - math.sqrt(1.0 - (1.5 / DRUM_RADIUS) ** 2)
-        for y in range(height):
-            reach = abs((y + 0.5) / self.cell_h - 1.5) / DRUM_RADIUS
-            depth = (1.0 - math.sqrt(1.0 - reach**2)) / edge
-            shade.fill((20, 10, 6, int(175 * depth**1.4)), (0, y, self.cell_w, 1))
+        band = 8
+        for y in range(0, height, band):
+            reach = abs((y + band / 2) / self.cell_h - 1.5) / DRUM_RADIUS
+            depth = (1.0 - math.sqrt(1.0 - min(reach, 0.99) ** 2)) / edge
+            shade.fill((20, 10, 6, min(255, int(175 * depth**1.4))), (0, y, self.cell_w, band))
         return shade
 
     def _draw_drum(self, col: int, symbols: Sequence[str], top: float = 0.0) -> None:
@@ -366,7 +423,7 @@ class SlotRenderer:
             seam = (index + top - 1.5) * DRUM_ROW_ANGLE
             if abs(seam) < math.pi / 2:
                 y = round(center_y + radius * math.sin(seam))
-                pygame.draw.line(self.surface, (214, 190, 150), (window.x, y), (window.right, y), 2)
+                pygame.draw.rect(self.surface, (96, 72, 52), (window.x, y - 2, window.w, 4))
             self._draw_drum_food(col, symbols[index % len(symbols)], index + top)
         self.surface.blit(self._drum_shade, window.topleft)
         self.surface.set_clip(previous)
@@ -478,7 +535,7 @@ class SlotRenderer:
             left = (self.width - in_row * side - (in_row - 1) * gap) // 2
             square = pygame.Rect(left + col * (side + gap), top + row * (side + gap), side, side)
             self.last_popup_rects.append(tuple(square))
-            pygame.draw.rect(self.surface, CREAM, square)
+            pygame.draw.rect(self.surface, REEL_BG, square)
             pygame.draw.rect(self.surface, LINE_COLORS[i % len(LINE_COLORS)][0], square, width=14)
             image = pygame.transform.scale(self._art[line["food"]], (icon, icon))
             self.surface.blit(image, image.get_rect(center=square.center))
@@ -569,14 +626,31 @@ class SlotRenderer:
     def _make_boards(self, panels: int):
         """A full screen of wooden planks, split into gold-framed panels."""
         pygame = self.pygame
-        boards = pygame.Surface((self.width, self.height))
+        block = 4
+        w, h = self.width // block, self.height // block
+        boards = pygame.Surface((w, h))
         boards.fill(WOOD_DARK)
-        for y in range(0, self.height, 50):
-            pygame.draw.rect(boards, (74, 39, 20), (0, y + 3, self.width, 44))
-        panel_w = self.width // panels
+        plank = 12
+        for row, y in enumerate(range(0, h, plank)):
+            pygame.draw.rect(boards, (52, 28, 14), (0, y + 1, w, plank - 2))
+            pygame.draw.rect(boards, (64, 35, 18), (0, y + 1, w, 1))
+            pygame.draw.rect(boards, (46, 24, 12), (0, y + plank - 2, w, 1))
+            # Grain and plank joints.
+            for k in range(w // 24 + 1):
+                gx = (k * 24 + row * 11) % w
+                pygame.draw.rect(boards, (45, 24, 12), (gx, y + 4 + (k + row) % 4, 6 + k % 3 * 2, 1))
+            for jx in range((row * 23) % 64, w, 64):
+                pygame.draw.rect(boards, WOOD_DARK, (jx, y, 1, plank))
+        panel_w = w // panels
         for i in range(panels):
-            pygame.draw.rect(boards, GOLD, (i * panel_w, 0, panel_w, self.height), width=6)
-        return boards
+            frame = pygame.Rect(i * panel_w, 0, panel_w, h)
+            pygame.draw.rect(boards, GOLD, frame, width=2)
+            pygame.draw.rect(boards, GOLD_LT, (frame.x, frame.y, frame.w, 1))
+            pygame.draw.rect(boards, (196, 140, 32), (frame.x, frame.bottom - 1, frame.w, 1))
+            for rx in (frame.x + 4, frame.right - 6):
+                for ry in (4, h - 6):
+                    pygame.draw.rect(boards, GOLD, (rx, ry, 2, 2))
+        return pygame.transform.scale(boards, (self.width, self.height))
 
     def _draw_shutters(self, opened: float, food_scales: Sequence[float]) -> None:
         """Draw the shutters over the scene, with two foods riding on each half."""
@@ -586,23 +660,25 @@ class SlotRenderer:
         self.surface.blit(self._shutter, (-slide, 0), (0, 0, half, self.height))
         self.surface.blit(self._shutter, (half + slide, 0), (half, 0, half, self.height))
         for i, food in enumerate(FOODS):
-            size = round(200 * food_scales[i])
+            size = round(self._shutter_size * food_scales[i] / 2) * 2
             if size <= 0:
                 continue
-            image = self.pygame.transform.scale(self._art[food], (size, size))
+            image = self._shutter_art.get((food, size))
+            if image is None:
+                image = self._shutter_art[(food, size)] = self.pygame.transform.scale(self._art[food], (size, size))
             x = self.width * (2 * i + 1) // 8 + (slide if i >= 2 else -slide)
             self.surface.blit(image, image.get_rect(center=(x, self.height // 2)))
 
     @staticmethod
     def _ease(value: float) -> float:
         value = max(0.0, min(1.0, value))
-        return value * value * (3.0 - 2.0 * value)
+        return value * value * value * (value * (value * 6.0 - 15.0) + 10.0)
 
     @staticmethod
     def _pop(value: float) -> float:
         """Grow from 0 to 1, going slightly past full size on the way."""
         back = max(0.0, min(1.0, value)) - 1.0
-        return 1.0 + 2.7 * back**3 + 1.7 * back**2
+        return 1.0 + 2.2 * back**3 + 1.2 * back**2
 
     def render_start(self, progress: float, grid, stock) -> None:
         """Foods pop up one by one on closed shutters, which then open on the reels."""
@@ -627,12 +703,31 @@ class SlotRenderer:
         self._draw_shutters(1.0 - self._ease((t - timeline.END_CLOSE_S) / timeline.SHUTTER_S), scales)
         dim = self._ease((t - timeline.END_DIM_S) / timeline.END_DIM_FOR_S)
         if dim > 0.0:
-            veil = self.pygame.Surface((self.width, self.height), self.pygame.SRCALPHA)
-            veil.fill((0, 0, 0, int(170 * dim)))
-            self.surface.blit(veil, (0, 0))
-            label = self._pixel_text("GAME OVER", 90, MUTED, scale=5)
+            if getattr(self, "_end_veil", None) is None:
+                self._end_veil = self.pygame.Surface((self.width, self.height))
+                self._end_veil.fill((0, 0, 0))
+            self._end_veil.set_alpha(int(170 * dim))
+            self.surface.blit(self._end_veil, (0, 0))
+            label = self._game_over()
             label.set_alpha(int(255 * dim))
             self.surface.blit(label, label.get_rect(center=(self.width // 2, self.height // 2)))
+
+    def _game_over(self):
+        if getattr(self, "_game_over_art", None) is None:
+            pygame = self.pygame
+            front = self._pixel_text("GAME OVER", 150, CREAM, scale=6)
+            back = self._pixel_text("GAME OVER", 150, (0, 0, 0), scale=6)
+            edge = 6
+            art = pygame.Surface((front.get_width() + 2 * edge, front.get_height() + 3 * edge), pygame.SRCALPHA)
+            for dx in (-edge, 0, edge):
+                for dy in (-edge, 0, edge, 2 * edge):
+                    art.blit(back, (edge + dx, edge + dy))
+            art.blit(front, (edge, edge))
+            limit = self.width - 80
+            if art.get_width() > limit:
+                art = pygame.transform.scale(art, (limit, art.get_height() * limit // art.get_width()))
+            self._game_over_art = art
+        return self._game_over_art
 
     def _darken(self) -> None:
         """Push everything drawn so far into the background."""
@@ -641,14 +736,23 @@ class SlotRenderer:
         self.surface.blit(veil, (0, 0))
 
     def _draw_red_x(self) -> None:
-        # The cream outline goes under both bars so they read as one shape.
-        for color, reach, half in ((CREAM, 212, 50), (LOSE_RED, 202, 38)):
-            for lean in (1, -1):
-                corners = ((-reach, -half), (reach, -half), (reach, half), (-reach, half))
-                self.pygame.draw.polygon(self.surface, color, [
-                    (self.width / 2 + (x - lean * y) * 0.7071, self.height / 2 + (lean * x + y) * 0.7071)
-                    for x, y in corners
-                ])
+        if getattr(self, "_red_x", None) is None:
+            pygame = self.pygame
+            block = 8
+            side = 48
+            art = pygame.Surface((side, side), pygame.SRCALPHA)
+            for cy in range(side):
+                for cx in range(side):
+                    dx, dy = cx - side / 2 + 0.5, cy - side / 2 + 0.5
+                    # Distance along and across the nearer diagonal bar.
+                    along = min((abs(dx + dy), abs(dx - dy)), (abs(dx - dy), abs(dx + dy)), key=lambda p: p[1])
+                    length, across = along[0] * 0.7071 * block, along[1] * 0.7071 * block
+                    if length <= 202 and across <= 38:
+                        art.set_at((cx, cy), LOSE_RED)
+                    elif length <= 214 and across <= 50:
+                        art.set_at((cx, cy), CREAM)
+            self._red_x = pygame.transform.scale(art, (side * block, side * block))
+        self.surface.blit(self._red_x, self._red_x.get_rect(center=(self.width // 2, self.height // 2)))
 
     def render_out_of_food(self, emphasize, grid=None, stock=None) -> None:
         emphasize = bool(emphasize)

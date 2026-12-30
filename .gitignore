@@ -2,6 +2,7 @@
 /temp/
 .env
 *.p8
+*.nmconnection
 
 # Miscellaneous
 *.class
@@ -19,6 +20,8 @@ __pycache__/
 .venv/
 venv/
 /logs/
+/recordings/
+/data/
 *.egg-info/
 .pytest_cache/
 

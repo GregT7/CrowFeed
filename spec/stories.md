@@ -141,9 +141,6 @@ As the operator, I want the machine to work in Texas heat.
 ### US-L21
 As the operator, I want to be the only one who can toggle power, and I want on/off state easy to see so I can conserve battery.
 
-### US-L22
-As the operator, I want to turn the roll count on or off after setup, and choose whether it counts remaining or completed rolls. Counting remaining rolls is already MVP in US-M21.
-
 ### US-L23
 As a crow, I want the button to be easy and reliable to press.
 

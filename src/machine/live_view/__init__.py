@@ -1,1 +1,1 @@
-"""The live view: a Flask web page with the camera and microphone."""
+"""The live view: a Flask web page with the cameras and microphone, plus recordings."""

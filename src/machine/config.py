@@ -1,4 +1,4 @@
-"""Load editable CrowFeed configuration."""
+"""Load and save editable CrowFeed configuration."""
 
 from __future__ import annotations
 
@@ -7,6 +7,30 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.json"
+
+KNOWN_FOODS = ("peanuts", "blueberries", "grapes", "mealworms")
+SETTINGS_KEYS = (
+    "win_rate",
+    "foods",
+    "win_vertical",
+    "win_horizontal",
+    "win_diagonal",
+    "total_reward_cutoff",
+    "roll_limit",
+)
+
+# Machine settings the app can also change: key -> (default, lowest, highest).
+MACHINE_SETTINGS = {
+    "starting_stock": (10, 1, 1000),
+    "display_width": (1024, 640, 3840),
+    "display_height": (600, 400, 2160),
+    "spin_ms": (7000, 500, 30000),
+    "column_stop_gap_ms": (2000, 0, 10000),
+    "result_pause_ms": (2000, 0, 30000),
+    "win_highlight_ms": (6000, 0, 60000),
+    "win_popup_ms": (10000, 0, 60000),
+    "debounce_ms": (50, 0, 1000),
+}
 
 
 def load_config(path=None) -> dict:
@@ -22,3 +46,115 @@ def load_config(path=None) -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"Config at {config_path} must be a JSON object")
     return data
+
+
+def save_config(data: dict, path=None) -> None:
+    """Write config.json so the next boot uses the same operator settings."""
+    config_path = Path(path) if path is not None else DEFAULT_CONFIG_PATH
+    tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
+    text = json.dumps(data, indent=2) + "\n"
+    tmp_path.write_text(text, encoding="utf-8")
+    tmp_path.replace(config_path)
+
+
+def operator_settings(config: dict) -> dict:
+    """The settings the phone app reads and writes."""
+    foods = config.get("foods") or list(KNOWN_FOODS)
+    return {
+        "win_rate": _as_number(config.get("win_rate", 75)),
+        "foods": [food for food in KNOWN_FOODS if food in foods],
+        "win_vertical": bool(config.get("win_vertical", True)),
+        "win_horizontal": bool(config.get("win_horizontal", True)),
+        "win_diagonal": bool(config.get("win_diagonal", False)),
+        "total_reward_cutoff": int(config.get("total_reward_cutoff", 40)),
+        "roll_limit": int(config.get("roll_limit", 10)),
+        **{key: int(config.get(key, default)) for key, (default, _, _) in MACHINE_SETTINGS.items()},
+        "mute": bool(config.get("mute", False)),
+    }
+
+
+def normalize_settings(payload, current: dict | None = None) -> dict:
+    """Validate a settings object from the app. Missing keys keep current values."""
+    if not isinstance(payload, dict):
+        raise ValueError("settings must be a JSON object")
+    base = operator_settings(current or {})
+    merged = dict(base)
+    for key in SETTINGS_KEYS:
+        if key in payload:
+            merged[key] = payload[key]
+
+    try:
+        win_rate = float(merged["win_rate"])
+    except (TypeError, ValueError) as exc:
+        raise ValueError("win_rate must be a number from 0 to 100") from exc
+    if win_rate < 0 or win_rate > 100:
+        raise ValueError("win_rate must be a number from 0 to 100")
+
+    foods = merged["foods"]
+    if not isinstance(foods, (list, tuple)):
+        raise ValueError("foods must be a list")
+    chosen = []
+    for food in foods:
+        name = str(food)
+        if name not in KNOWN_FOODS:
+            raise ValueError(f"unknown food: {name}")
+        if name not in chosen:
+            chosen.append(name)
+    chosen = [food for food in KNOWN_FOODS if food in chosen]
+    if len(chosen) < 2:
+        raise ValueError("pick at least two foods")
+
+    vertical = _as_bool(merged["win_vertical"], "win_vertical")
+    horizontal = _as_bool(merged["win_horizontal"], "win_horizontal")
+    diagonal = _as_bool(merged["win_diagonal"], "win_diagonal")
+    if not (vertical or horizontal or diagonal):
+        raise ValueError("pick at least one winning rule")
+
+    try:
+        cutoff = int(merged["total_reward_cutoff"])
+        roll_limit = int(merged["roll_limit"])
+    except (TypeError, ValueError) as exc:
+        raise ValueError("total_reward_cutoff and roll_limit must be whole numbers") from exc
+    if cutoff < 1:
+        raise ValueError("total_reward_cutoff must be at least 1")
+    if roll_limit < 1:
+        raise ValueError("roll_limit must be at least 1")
+
+    return {
+        "win_rate": _as_number(win_rate),
+        "foods": chosen,
+        "win_vertical": vertical,
+        "win_horizontal": horizontal,
+        "win_diagonal": diagonal,
+        "total_reward_cutoff": cutoff,
+        "roll_limit": roll_limit,
+        **{key: _machine_setting(key, payload, base) for key in MACHINE_SETTINGS},
+        "mute": _as_bool(payload.get("mute", base["mute"]), "mute"),
+    }
+
+
+def _machine_setting(key: str, payload: dict, base: dict) -> int:
+    if key not in payload:
+        return base[key]
+    _, low, high = MACHINE_SETTINGS[key]
+    value = payload[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
+        raise ValueError(f"{key} must be a whole number")
+    value = int(value)
+    # A value already in use stays valid even when it sits outside the range.
+    if value != base[key] and not low <= value <= high:
+        raise ValueError(f"{key} must be from {low} to {high}")
+    return value
+
+
+def _as_number(value):
+    number = float(value)
+    if number == int(number):
+        return int(number)
+    return number
+
+
+def _as_bool(value, name: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise ValueError(f"{name} must be true or false")

@@ -18,6 +18,10 @@ def food_path(food: str) -> Path:
     return ASSETS_DIR / "foods" / f"{food}.png"
 
 
+def small_food_path(food: str) -> Path:
+    return food_path(food).parent / "small" / f"{food}.png"
+
+
 def win_outline_path() -> Path:
     return ASSETS_DIR / "win_outline.png"
 
@@ -38,6 +42,7 @@ def cue_path(cue: str) -> Path:
 
 def missing_asset_paths() -> list[Path]:
     paths = [food_path(food) for food in FOODS]
+    paths.extend(small_food_path(food) for food in FOODS)
     paths.extend([win_outline_path(), lose_path(), out_of_food_path()])
     paths.extend(cue_path(cue) for cue in AUDIO_CUES)
     return [path for path in paths if not path.is_file()]

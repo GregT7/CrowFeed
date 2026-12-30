@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 import tempfile
+from functools import lru_cache
 import wave
 from pathlib import Path
 from typing import Sequence
 
 from assets import cue_path
+
+
+@lru_cache(maxsize=None)
+def cue_seconds(cue: str) -> float:
+    """How long a cue plays."""
+    try:
+        with wave.open(str(cue_path(cue)), "rb") as source:
+            return source.getnframes() / source.getframerate()
+    except (OSError, ValueError, wave.Error):
+        return 0.0
 
 
 def render_ticks(times: Sequence[float]) -> Path:

@@ -1,10 +1,33 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
-import '../demo/dummy_data.dart';
+import '../cache.dart';
+import '../format.dart';
+import '../live_view/live_session.dart';
+import '../live_view/machine_address.dart';
+import '../theme.dart';
+import 'logs_client.dart';
 
-/// Filterable dummy logs so the phone can show events without the Pi.
+enum _Range { any, before, after, between }
+
+/// Stories US-L12 and US-L13 in `spec/stories.md`.
 class LogsScreen extends StatefulWidget {
-  const LogsScreen({super.key});
+  const LogsScreen({
+    super.key,
+    this.partFilter,
+    this.client,
+    this.loadAddress,
+    this.onPartChanged,
+    this.pollInterval = const Duration(seconds: 1),
+  });
+
+  /// When set, only events for this machine part are shown.
+  final String? partFilter;
+  final LogsClient? client;
+  final Future<String> Function()? loadAddress;
+  final ValueChanged<String>? onPartChanged;
+  final Duration pollInterval;
 
   @override
   State<LogsScreen> createState() => _LogsScreenState();
@@ -18,88 +41,472 @@ class _LogsScreenState extends State<LogsScreen> {
     'round_lose',
     'dispense',
     'locked_press',
+    'stopped_press',
+    'health_check',
   ];
 
+  final _cache = AppCache.instance;
+  late final LogsClient _client;
+  late final bool _ownsClient;
   final _text = TextEditingController();
+  final _limit = TextEditingController();
+
   String _eventType = '';
+  String _part = '';
+  _Range _range = _Range.any;
+  DateTime? _from;
+  DateTime? _to;
+  String _address = '';
+  List<LogEvent> _events = const [];
+  LogStats? _stats;
+  String? _error;
+  bool _loading = false;
+  StreamSubscription<LogSnapshot>? _live;
+  Timer? _poll;
+  int _watchId = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ownsClient = widget.client == null;
+    _client = widget.client ?? LogsClient();
+    _part = (widget.partFilter ?? '').trim();
+    _reload();
+  }
+
+  @override
+  void didUpdateWidget(LogsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final part = (widget.partFilter ?? '').trim();
+    if (oldWidget.partFilter != widget.partFilter && part != _part) {
+      _part = part;
+      _reload();
+    }
+  }
 
   @override
   void dispose() {
+    _stopLive();
     _text.dispose();
+    _limit.dispose();
+    if (_ownsClient) _client.close();
     super.dispose();
   }
 
-  List<DummyLogEvent> get _filtered {
-    final needle = _text.text.trim().toLowerCase();
-    return dummyLogs.where((event) {
-      if (_eventType.isNotEmpty && event.eventType != _eventType) return false;
-      if (needle.isEmpty) return true;
-      return event.summary.toLowerCase().contains(needle) ||
-          event.eventType.toLowerCase().contains(needle);
-    }).toList();
+  static String _utc(DateTime? time) =>
+      time == null ? '' : time.toUtc().toIso8601String();
+
+  LogQuery get _query {
+    final limit = int.tryParse(_limit.text.trim());
+    return LogQuery(
+      eventType: _eventType,
+      text: _text.text,
+      since: _range == _Range.after || _range == _Range.between
+          ? _utc(_from)
+          : '',
+      until: _range == _Range.before || _range == _Range.between
+          ? _utc(_to)
+          : '',
+      limit: limit == null || limit < 1 ? '' : '$limit',
+      part: _part,
+    );
+  }
+
+  String _cacheKey(LogQuery query) =>
+      'logs:${Uri(queryParameters: query.toQuery()).query}';
+
+  Future<void> _reload() async {
+    _stopLive();
+    final id = _watchId;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final saved = await (widget.loadAddress ?? loadMachineAddress)();
+    final machine = machineUri(saved);
+    if (!mounted || id != _watchId) return;
+    if (machine == null) {
+      setState(() {
+        _address = saved;
+        _events = const [];
+        _stats = null;
+        _loading = false;
+        _error = 'Connect to the machine on the Live tab first.';
+      });
+      return;
+    }
+    final query = _query;
+    final known = await _cache.read(
+      machine,
+      _cacheKey(query),
+      LogSnapshot.fromJson,
+    );
+    if (!mounted || id != _watchId) return;
+    setState(() {
+      _address = saved;
+      if (known != null) {
+        _events = known.value.events;
+        _stats = known.value.stats;
+        _loading = false;
+      }
+    });
+    _startLive(machine, query);
+  }
+
+  void _show(Uri machine, LogQuery query, LogSnapshot snapshot) {
+    _cache.write(machine, _cacheKey(query), snapshot.toJson());
+    setState(() {
+      _stats = snapshot.stats;
+      _events = snapshot.events;
+      _error = null;
+      _loading = false;
+    });
+  }
+
+  Future<void> _refreshQuiet() async {
+    final machine = machineUri(_address);
+    if (machine == null) return;
+    final id = _watchId;
+    final query = _query;
+    try {
+      final snapshot = await _client.fetchSnapshot(machine, query);
+      if (!mounted || id != _watchId) return;
+      _show(machine, query, snapshot);
+    } on Exception {
+      if (!mounted || id != _watchId) return;
+      setState(() {
+        _loading = false;
+        _error = "Can't reach the machine at $_address.";
+      });
+    }
+  }
+
+  void _startLive(Uri machine, LogQuery query) {
+    _stopLive();
+    final id = ++_watchId;
+    _live = _client
+        .watchLogs(machine, query)
+        .listen(
+          (snapshot) {
+            if (!mounted || id != _watchId) return;
+            _show(machine, query, snapshot);
+          },
+          onError: (_) {
+            if (!mounted || id != _watchId) return;
+            _startPoll();
+          },
+          onDone: () {
+            if (!mounted || id != _watchId) return;
+            _startPoll();
+          },
+        );
+  }
+
+  void _startPoll() {
+    _live?.cancel();
+    _live = null;
+    _poll?.cancel();
+    final id = ++_watchId;
+    _poll = Timer.periodic(widget.pollInterval, (_) {
+      if (!mounted || id != _watchId) return;
+      _refreshQuiet();
+    });
+    _refreshQuiet();
+  }
+
+  void _stopLive() {
+    _watchId += 1;
+    _live?.cancel();
+    _live = null;
+    _poll?.cancel();
+    _poll = null;
+  }
+
+  Future<DateTime?> _pickTime(DateTime? current) async {
+    final now = DateTime.now();
+    final start = current ?? now;
+    final day = await showDatePicker(
+      context: context,
+      initialDate: start,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year + 1, 12, 31),
+    );
+    if (day == null || !mounted) return null;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(start),
+    );
+    if (time == null) return null;
+    return DateTime(day.year, day.month, day.day, time.hour, time.minute);
   }
 
   @override
   Widget build(BuildContext context) {
-    final events = _filtered;
     return Scaffold(
-      appBar: AppBar(title: const Text('Logs')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      appBar: AppBar(
+        title: const Text('Logs'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: _loading ? null : _reload,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _reload,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(12),
+          children: [
+            _statsCard(),
+            const SizedBox(height: 12),
+            _filters(),
+            const SizedBox(height: 12),
+            if (_loading) const LinearProgressIndicator(),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(_error!),
+              ),
+            if (_events.isEmpty && _error == null && !_loading)
+              const Text('No events yet.'),
+            if (_events.isNotEmpty) _table(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _statsCard() {
+    final stats = _stats;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Pixel.woodDark,
+        border: Border.all(color: Pixel.gold, width: 2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Dummy data. The Pi is not required for this screen.'),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Machine stats',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  Text('Temperature: ${dummyTemperatureC.toStringAsFixed(1)} C'),
-                  Text('Free memory: $dummyFreeMemoryMb MB'),
-                ],
+          Text(
+            _address.isEmpty ? 'Machine Not Connected' : _address,
+            style: const TextStyle(color: Pixel.goldLight),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 16,
+            children: [
+              Text('Temperature: ${stats?.temperatureLabel ?? '—'}'),
+              Text('Memory: ${stats?.memoryLabel ?? '—'}'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _dropdown<T>({
+    required String label,
+    required T value,
+    required List<T> values,
+    required String Function(T) name,
+    required ValueChanged<T> onChanged,
+  }) {
+    return DropdownButtonFormField<T>(
+      key: ValueKey('$label:$value'),
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label),
+      items: [
+        for (final item in values)
+          DropdownMenuItem(
+            value: item,
+            child: Text(name(item), overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (picked) {
+        if (picked != null) onChanged(picked);
+      },
+    );
+  }
+
+  Widget _timeField(String label, DateTime? value, ValueChanged<DateTime> set) {
+    return InkWell(
+      onTap: () async {
+        final picked = await _pickTime(value);
+        if (picked == null || !mounted) return;
+        setState(() => set(picked));
+        _reload();
+      },
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: label,
+          suffixIcon: const Icon(Icons.calendar_month),
+        ),
+        child: Text(
+          value == null ? 'Pick Date and Time' : formatDateTime(value),
+        ),
+      ),
+    );
+  }
+
+  Widget _filters() {
+    final parts = [
+      '',
+      ...machineParts,
+      if (_part.isNotEmpty && !machineParts.contains(_part)) _part,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _dropdown<String>(
+                label: 'Event Type',
+                value: _eventType,
+                values: _eventTypes,
+                name: (type) => type.isEmpty ? 'All' : titleCase(type),
+                onChanged: (type) {
+                  setState(() => _eventType = type);
+                  _reload();
+                },
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: _eventType,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              labelText: 'Event type',
+            const SizedBox(width: 8),
+            Expanded(
+              child: _dropdown<String>(
+                label: 'Machine Part',
+                value: _part,
+                values: parts,
+                name: (part) => part.isEmpty ? 'All' : titleCase(part),
+                onChanged: (part) {
+                  setState(() => _part = part);
+                  widget.onPartChanged?.call(part);
+                  _reload();
+                },
+              ),
             ),
-            items: [
-              for (final type in _eventTypes)
-                DropdownMenuItem(
-                  value: type,
-                  child: Text(type.isEmpty ? 'All' : type),
+          ],
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _text,
+          decoration: const InputDecoration(
+            labelText: 'Search Logs',
+            prefixIcon: Icon(Icons.search),
+          ),
+          onSubmitted: (_) => _reload(),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: _dropdown<_Range>(
+                label: 'Time Range',
+                value: _range,
+                values: _Range.values,
+                name: (range) => switch (range) {
+                  _Range.any => 'Any Time',
+                  _Range.before => 'Before',
+                  _Range.after => 'After',
+                  _Range.between => 'Between',
+                },
+                onChanged: (range) {
+                  setState(() => _range = range);
+                  _reload();
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _limit,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Limit'),
+                onSubmitted: (_) => _reload(),
+              ),
+            ),
+          ],
+        ),
+        if (_range == _Range.after || _range == _Range.between) ...[
+          const SizedBox(height: 10),
+          _timeField(
+            _range == _Range.after ? 'After' : 'From',
+            _from,
+            (time) => _from = time,
+          ),
+        ],
+        if (_range == _Range.before || _range == _Range.between) ...[
+          const SizedBox(height: 10),
+          _timeField(
+            _range == _Range.before ? 'Before' : 'To',
+            _to,
+            (time) => _to = time,
+          ),
+        ],
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton(
+            onPressed: _loading ? null : _reload,
+            child: const Text('Apply Filters'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _table() {
+    const widths = [10, 8, 6, 10];
+    Widget row(List<String> cells, {bool header = false, Color? color}) {
+      return Container(
+        color: color,
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < cells.length; i++)
+              Expanded(
+                flex: widths[i],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    cells[i],
+                    style: TextStyle(
+                      fontSize: header ? 17 : 15,
+                      height: 1.05,
+                      color: header ? Pixel.ink : Pixel.cream,
+                    ),
+                  ),
                 ),
-            ],
-            onChanged: (value) => setState(() => _eventType = value ?? ''),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: Pixel.gold, width: 2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          row(
+            const ['Time', 'Event', 'Part', 'Details'],
+            header: true,
+            color: Pixel.gold,
           ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _text,
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              labelText: 'Text',
-            ),
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 12),
-          if (events.isEmpty) const Text('No events match those filters.'),
-          for (final event in events)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(event.summary),
-              subtitle: Text('${event.timestamp}  ${event.eventType}'),
-            ),
+          for (final (index, event) in _events.indexed)
+            row([
+              formatTimestamp(event.timestamp),
+              titleCase(event.eventType),
+              event.part.isEmpty ? '—' : titleCase(event.part),
+              event.details.isEmpty ? '—' : event.details,
+            ], color: index.isEven ? Pixel.woodDark : Pixel.ink),
         ],
       ),
     );

@@ -32,17 +32,19 @@ def main() -> int:
     devices = None
     try:
         from hardware import create_hardware
-        from pi.button_servo import PiButton, PiServo
+        from pi.button_servo import PiButton, PiServoBank
         from config import load_config
 
         cfg = load_config()
         cfg["backend"] = "pi"
         devices = create_hardware(cfg, mock=False)
         check("pi button", isinstance(devices.button, PiButton), type(devices.button).__name__)
-        check("pi servo", isinstance(devices.servo, PiServo), type(devices.servo).__name__)
+        check("pi servo", isinstance(devices.servo, PiServoBank), type(devices.servo).__name__)
         check("display present", devices.display is not None)
         check("audio present", devices.audio is not None)
         check("camera present", devices.camera is not None)
+        cameras = getattr(devices, "cameras", None) or [devices.camera]
+        check("camera sources", len(cameras) >= 1, str(len(cameras)))
         check("mic present", devices.mic is not None)
 
         idle_grid = [
@@ -52,6 +54,7 @@ def main() -> int:
         ]
         stock = {"peanuts": 5, "blueberries": 5, "grapes": 5, "mealworms": 5}
         devices.display.show_idle(idle_grid, stock, False)
+        devices.keys.poll()
         devices.audio.play("busy")
         devices.audio.stop("busy")
 
@@ -69,13 +72,21 @@ def main() -> int:
         failures.append(f"exception: {exc}")
     finally:
         if devices is not None:
-            for name in ("display", "audio", "camera", "mic", "button", "servo"):
+            for name in ("display", "audio", "mic", "button", "servo"):
                 closer = getattr(getattr(devices, name, None), "close", None)
                 if callable(closer):
                     try:
                         closer()
                     except Exception as exc:
                         failures.append(f"{name} close failed: {exc}")
+            cameras = getattr(devices, "cameras", None) or [getattr(devices, "camera", None)]
+            for index, camera in enumerate(cameras):
+                closer = getattr(camera, "close", None)
+                if callable(closer):
+                    try:
+                        closer()
+                    except Exception as exc:
+                        failures.append(f"camera {index} close failed: {exc}")
 
     if failures:
         print("FAIL")

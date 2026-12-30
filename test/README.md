@@ -15,10 +15,19 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 6. `python test/06_display.py` — idle/spin/win/lose/out-of-food frames and win rectangles
 7. `python test/07_audio.py` — distinct cue files and mock playback
 8. `python test/08_button_servo.py` — mock button debounce and mock dispense
-9. `python test/09_flask.py` — live-view page, video stream, audio stream
+9. `python test/09_flask.py` — live-view page, video stream, audio stream, camera list
 10. `python test/10_full_mock_session.py` — end-to-end mock session: win, lose, busy lock, stop
 11. `python test/11_pi_smoke.py` — Pi hardware smoke; prints skip and exits 0 off-Pi. Opens every device together. Does not move the servo or wait for a button press.
 12. `python test/12_pi_parts.py` — interactive Pi part checker; one device at a time, including servo motion and a wait for a button press. Prints skip and exits 0 off-Pi. Use `--part display|speaker|button|camera|mic|servo` to retest one part. On this PC: `python test/12_pi_parts.py --mock --yes`.
+13. `python test/13_recordings.py` — record start/stop, folder list, rename, fetch, preview, and playback
+14. `python test/13_sqlite_logs.py` — SQLite events, JSONL still written, `/logs` filters and stats
+15. `python test/13_health.py` — `GET /health` stays the live-view probe; `GET /health/parts` reports display, speaker, button, camera, mic, and servo.
+16. `python test/13_settings.py` — the machine reads and writes operator settings over HTTP
+17. `python test/13_wifi_ssh.py` — mock hotspot store and operator-only SSH status; responses never include the Wi-Fi password or a private key
+18. `python test/14_live_logs.py` — mock laptop streams live events, temperature, and free memory
+19. `python test/14_health_logs.py` — health checks write part events; `?part=` filters logs
+20. `python test/15_desktop.py` — the Pi game finds the desktop, minimizes on a shortcut, and redraws when restored
+21. `python test/16_combine.py` — combine a recording's tracks into one MP4 with ffmpeg, on request or after each recording
 
 ## Full mock suite
 
@@ -26,7 +35,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 python test/run_all.py
 ```
 
-`run_all.py` executes tests 00-10 in order and stops at the first failure. It does not run the Pi smoke test or the Pi part checker.
+`run_all.py` executes tests 00-10 and the ticket tests in order and stops at the first failure. It does not run the Pi smoke test or the Pi part checker.
 
 Install Windows/dev dependencies first:
 

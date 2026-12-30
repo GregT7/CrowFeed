@@ -1,0 +1,215 @@
+"""SQLite file for session events and periodic machine stats."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    grid TEXT,
+    winning_lines TEXT,
+    foods_dispensed TEXT,
+    remaining_stock TEXT,
+    total_rewards INTEGER,
+    locked_press INTEGER NOT NULL DEFAULT 0,
+    stopped_press INTEGER NOT NULL DEFAULT 0,
+    extras TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp);
+CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);
+CREATE TABLE IF NOT EXISTS stats (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    temperature_c REAL,
+    free_memory_bytes INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_stats_timestamp ON stats(timestamp);
+"""
+
+DEFAULT_LIMIT = 100
+MAX_LIMIT = 1000
+
+# An unencoded "+" in a query string arrives as a space.
+_SPACED_OFFSET = re.compile(r"(T\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?) (\d{2}:?\d{2})$", re.IGNORECASE)
+
+
+def normalize_timestamp(value: str) -> str:
+    """Convert an ISO timestamp to the UTC isoformat stored in events."""
+    raw = str(value).strip()
+    text = _SPACED_OFFSET.sub(r"\1+\2", raw)
+    if text[-1:] in ("Z", "z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).isoformat()
+    except (ValueError, OverflowError):
+        return raw
+
+
+def _matches_text(event: dict, needle: str) -> bool:
+    if needle in json.dumps(event).lower():
+        return True
+    readable = str(event.get("event_type") or "").lower().replace("_", " ")
+    return needle in readable
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def _loads(raw: Optional[str], default: Any) -> Any:
+    if raw is None or raw == "":
+        return default
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return default
+
+
+class Store:
+    """Owns data/crowfeed.sqlite. EventLog and Flask share one instance."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.executescript(SCHEMA)
+            self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.close()
+            except sqlite3.Error:
+                pass
+
+    def insert_event(self, event: dict) -> None:
+        extras = event.get("extras")
+        if extras is None:
+            extras = event.get("extra") or {}
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO events (
+                    timestamp, event_type, grid, winning_lines, foods_dispensed,
+                    remaining_stock, total_rewards, locked_press, stopped_press, extras
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event.get("timestamp"),
+                    event.get("event_type"),
+                    _dumps(event.get("grid")),
+                    _dumps(event.get("winning_lines") if event.get("winning_lines") is not None else []),
+                    _dumps(event.get("foods_dispensed") if event.get("foods_dispensed") is not None else []),
+                    _dumps(event.get("remaining_stock") if event.get("remaining_stock") is not None else {}),
+                    int(event.get("total_rewards") or 0),
+                    1 if event.get("locked_press") else 0,
+                    1 if event.get("stopped_press") else 0,
+                    _dumps(extras if extras is not None else {}),
+                ),
+            )
+            self._conn.commit()
+
+    def insert_stats(
+        self,
+        *,
+        timestamp: str,
+        temperature_c: Optional[float],
+        free_memory_bytes: Optional[int],
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO stats (timestamp, temperature_c, free_memory_bytes)
+                VALUES (?, ?, ?)
+                """,
+                (timestamp, temperature_c, free_memory_bytes),
+            )
+            self._conn.commit()
+
+    def query_events(
+        self,
+        *,
+        event_type: Optional[str] = None,
+        text: Optional[str] = None,
+        since: Optional[str] = None,
+        limit: Optional[int] = None,
+        part: Optional[str] = None,
+        until: Optional[str] = None,
+    ) -> list[dict]:
+        clauses = []
+        params: list[Any] = []
+        if event_type:
+            clauses.append("event_type = ?")
+            params.append(event_type)
+        if since:
+            clauses.append("timestamp >= ?")
+            params.append(normalize_timestamp(since))
+        if until:
+            clauses.append("timestamp <= ?")
+            params.append(normalize_timestamp(until))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        cap = DEFAULT_LIMIT if limit is None else int(limit)
+        cap = max(1, min(MAX_LIMIT, cap))
+        sql = f"SELECT * FROM events {where} ORDER BY id DESC"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        events = [self._event_from_row(row) for row in rows]
+        needle = (text or "").strip().lower()
+        if needle:
+            events = [event for event in events if _matches_text(event, needle)]
+        wanted = (part or "").strip()
+        if wanted:
+            from live_view.logs import event_matches_part
+
+            events = [event for event in events if event_matches_part(event, wanted)]
+        return events[:cap]
+
+    def latest_stats(self) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT timestamp, temperature_c, free_memory_bytes FROM stats ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "timestamp": row["timestamp"],
+            "temperature_c": row["temperature_c"],
+            "free_memory_bytes": row["free_memory_bytes"],
+        }
+
+    def _event_from_row(self, row: sqlite3.Row) -> dict:
+        extras = _loads(row["extras"], {})
+        if not isinstance(extras, dict):
+            extras = {"value": extras}
+        event = {
+            "id": row["id"],
+            "timestamp": row["timestamp"],
+            "event_type": row["event_type"],
+            "grid": _loads(row["grid"], None),
+            "winning_lines": _loads(row["winning_lines"], []),
+            "foods_dispensed": _loads(row["foods_dispensed"], []),
+            "remaining_stock": _loads(row["remaining_stock"], {}),
+            "total_rewards": row["total_rewards"],
+            "locked_press": bool(row["locked_press"]),
+            "stopped_press": bool(row["stopped_press"]),
+            "extras": extras,
+        }
+        for key, value in extras.items():
+            event.setdefault(key, value)
+        return event

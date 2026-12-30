@@ -18,7 +18,7 @@ These were owned before the CrowFeed parts order.
 | Pi Zero camera cable, 22-pin to 15-pin | Connects Camera Module 3 Wide to Pi Zero | Camera Module 3 Wide does not include the Zero cable | on-hand | $0 |
 | microSD card, 32GB+ | Holds Raspberry Pi OS and the app | Pi has no onboard storage | on-hand | $0 |
 | USB to micro-USB cable | Feeds 5V from the bank to Pi PWR IN | Pi is powered through micro-USB | on-hand | $0 |
-| Hiwonder LFD-01M | Opening / dispense actuator | Prefer this owned servo first | on-hand | $0 |
+| Hiwonder LFD-01M | One of four hopper-gate actuators | Owned servo covers one food; three more of this class are required | on-hand | $0 |
 | Paopaoyu P5 98Wh / 27000mAh power bank | Portable source for Pi, display, amp, and servo | On-hand bank. Listing: 100W AC outlet, 65W PD USB-C in/out, 12W USB, 18W USB | on-hand | $0 |
 | M3 self-tapping screw set | Fastens printed parts | Enclosure assembly | on-hand | $0 |
 | Dupont jumper wires | Connects Pi GPIO, breadboard, button, amp, and servo signal | Already on hand. Do not rebuy | on-hand | $0 |
@@ -51,13 +51,14 @@ These were purchased for this project. Listing prices below sum to **$248.20** b
 
 | Item | What it does | Why needed | Status | Approx USD | Source |
 | --- | --- | --- | --- | ---: | --- |
-| Library 3D-print jobs | Prints the prototype enclosure, hoppers, and mechanism parts | Parts are designed here and paid at the library at print time. Do not buy a filament spool | buy | TBD at print time | Library 3D-printing service |
+| Library 3D-print jobs | Prints the prototype enclosure, hoppers, metering pockets, and mechanism parts | Parts are designed here and paid at the library at print time. Do not buy a filament spool | buy | TBD at print time | Library 3D-printing service |
+| Three extra LFD-01M-class servos | Hopper-gate actuators for the remaining three foods | Four foods need four servos. One LFD-01M is already owned. Do not invent an Amazon order; buy three of this class when ready | buy | ~$8–15 each | |
 
 ## Conditional
 
 | Item | What it does | Why needed | Status | Approx USD |
 | --- | --- | --- | --- | ---: |
-| Extra servo(s), LFD-01M class or similar | Additional actuators for food select and/or door | Buy only if a one-servo 4-food + door design cannot work | conditional | ~$8–15 each |
+| Extra LFD-01M-class servos, if a bought unit is not that class | Hopper-gate actuators | Required now: four servos, one per food. Price stays ~$8–15 each if a substitute class is chosen | buy/conditional | ~$8–15 each |
 | 5V-capable button LED, or a 5V LED button | Lights the crow button from the machine supply | Buy only if the bought 12V-listed button LED does not light on 5V and the LED is still wanted | conditional | TBD |
 
 ## Dev-only — already on hand
@@ -88,7 +89,7 @@ Keyboard and mouse are developer tools, not crow-machine parts. Both are already
 On-hand bank: [Paopaoyu P5 98Wh / 27000mAh](https://www.amazon.com/Portable-27000mAh-Capacity-Business-Activities/dp/B0CLFY6TGQ). Listing outputs: 100W AC, 65W PD USB-C in/out, 12W USB, 18W USB.
 
 - Pi Zero 2 W is powered through **micro-USB**, not USB-C. Use the **12W USB** port and the on-hand USB-to-micro cable.
-- Servo uses a **separate 5V** rail with common ground. Do not power the LFD-01M from the Pi 5V pin. Use the **18W USB** port as that rail. 18W at 5V is 3.6A, which covers the ~1.1A stall current.
+- The four servos use a **separate 5V** rail with common ground. Do not power any LFD-01M from the Pi 5V pin. Use the **18W USB** port as that rail. 18W at 5V is 3.6A. One LFD-01M stall is up to 1.1A, so move only one servo at a time.
 - Display uses the included USB-C cable. Confirm the bank USB-C port supplies 5V to the display.
 - Amplifier can share the Pi 5V rail; allow extra current at loud playback.
 - Do not use the AC outlet for MVP. USB ports are the 5V path.
@@ -105,7 +106,7 @@ On-hand and bought parts do not complete the machine by themselves:
 - Pi Zero 2 W video is mini-HDMI. The bought VCE adapter converts that port to full-size HDMI. The bought display includes a full-size HDMI cable.
 - Pi Zero 2 W has no onboard storage; the on-hand 32GB+ microSD card covers this.
 - The on-hand USB-to-micro cable covers the 12W USB-to-Pi path.
-- The bought minidodoca USB-A pigtail covers the 18W USB-to-servo 5V path and the button LED 5V tap. Servo PWM still goes to a GPIO pin. Button switch still goes to GPIO.
+- The bought minidodoca USB-A pigtail covers the 18W USB-to-servo 5V path and the button LED 5V tap. Each servo PWM still goes to its own GPIO pin. Button switch still goes to GPIO 17. Default servo pins: peanuts 12, blueberries 13, grapes 16, mealworms 20.
 - The bought Craftsman drill kit does not include drill bits. Buy bits only if printed holes need drilling or enlarging.
 - I2S amplifier uses GPIO 18, 19, and 21. The microphone must not reuse those pins.
 - A USB microphone needs the Pi Zero USB data port, so the bought OTG hub is the MVP path.
@@ -114,7 +115,7 @@ On-hand and bought parts do not complete the machine by themselves:
 - Jumper wires are already on hand.
 - The bought button press switch can start a round. The listing says the LED is 12V, so LED-on-5V is unconfirmed.
 - USB-C PD charger is not an MVP buy.
-- Extra servos stay off the buy list until the one-servo 4-food + door design is shown to fail.
+- Three extra LFD-01M-class servos are required, about $8–15 each. One servo is already owned. Do not invent Amazon orders for the extra three.
 
 ## Approximate totals
 
@@ -124,10 +125,10 @@ Already-on-hand hardware is listed separately from the CrowFeed purchase. Bought
 | --- | ---: |
 | **Bought for CrowFeed** | **$248.20** listing total, about **$250** paid |
 | **Already on hand** (Pi, camera, bank, servo, jumper wires, and other pre-owned parts) | **$0 additional** |
-| **Remaining Amazon MVP buy** | **$0** |
+| **Remaining Amazon MVP buy** | **Three extra LFD-01M-class servos, ~$8–15 each** |
 | **Library 3D-print jobs** | **TBD at print time** |
 | **Later / defer** (UBEC, charger, PCB, multi-cam, second Pi, app, weatherproof box, filament spool) | **$0 this MVP** |
 | **Dev-only** (keyboard, mouse) | **$0; already on hand** |
-| **Conditional** extra servos | **~$8–15 each**, only if needed |
+| **Buy / conditional** extra servos | **~$8–15 each**, required; three more besides the owned LFD-01M |
 
 Bought listing prices: GPIO $6.49, VCE mini-HDMI adapter $5.99, display $42.99, amp $7.78, speakers $7.99, OTG hub $7.59, M3 nuts $5.99, breadboard kit $9.59, YIHUA station $44.99, button $8.24, USB-A pigtail $9.99, heat-set inserts $9.99, drill kit $59.00, USB mic $8.99, USB extension $12.59.

@@ -30,28 +30,34 @@ def wants_mocks(config: dict) -> bool:
 
 
 def create_hardware(config: dict, mock: bool) -> SimpleNamespace:
-    """Open the button, servo, display, audio, camera and mic. `keys` is None on the Pi."""
+    """Open the button, servo, display, audio, camera and mic, plus the window key handler."""
     return _mock_devices(config) if mock else _pi_devices(config)
 
 
 def _pi_devices(config: dict) -> SimpleNamespace:
     from pi.audio import PiAudio
-    from pi.button_servo import PiButton, PiServo
+    from pi.button_servo import PiButton, PiServoBank, servo_gpio_map
     from pi.camera import PiCamera
     from pi.display import PiDisplay
+    from pi.keys import PiKeys
     from pi.mic import PiMic
+    from pi.usb_camera import UsbCamera
 
+    csi = PiCamera(config=config)
+    usb = UsbCamera(config=config)
+    display = PiDisplay(config)
     return SimpleNamespace(
         button=PiButton(
             gpio=int(config.get("button_gpio", 17)),
             debounce_ms=int(config.get("debounce_ms", 50)),
         ),
-        servo=PiServo(gpio=int(config.get("servo_gpio", 12))),
-        display=PiDisplay(config),
+        servo=PiServoBank(gpio_by_food=servo_gpio_map(config)),
+        display=display,
         audio=PiAudio(config),
-        camera=PiCamera(config=config),
+        camera=csi,
+        cameras=[csi, usb],
         mic=PiMic(config=config),
-        keys=None,
+        keys=PiKeys(display),
     )
 
 
@@ -70,12 +76,22 @@ def _mock_devices(config: dict) -> SimpleNamespace:
     button = MockButton(debounce_ms=int(config.get("debounce_ms", 50)))
     display = MockDisplay(config)
     audio = MockAudio(config)
+    csi = MockCamera(config=config, camera_id="csi", name="CSI camera")
+    usb = MockCamera(
+        config=config,
+        camera_id="usb",
+        name="USB camera",
+        fill=(70, 140, 210),
+        background=(22, 18, 32),
+        shape="rectangle",
+    )
     return SimpleNamespace(
         button=button,
         servo=MockServo(),
         display=display,
         audio=audio,
-        camera=MockCamera(config=config),
+        camera=csi,
+        cameras=[csi, usb],
         mic=MockMic(config=config),
         keys=MockKeys(button, display, audio),
     )

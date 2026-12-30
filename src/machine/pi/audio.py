@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
+import time
 from typing import Optional
 
 from assets import AUDIO_CUES, cue_path, ensure_assets
@@ -49,7 +51,28 @@ class PiAudio:
         self._ticks = None
         self._pygame = None
         self.last_played: list[str] = []
+        self._play_listeners = []
+        self._play_lock = threading.Lock()
         self._init_mixer()
+
+    def add_play_listener(self, callback) -> None:
+        with self._play_lock:
+            self._play_listeners.append(callback)
+
+    def remove_play_listener(self, callback) -> None:
+        with self._play_lock:
+            if callback in self._play_listeners:
+                self._play_listeners.remove(callback)
+
+    def _notify_play(self, cue: str, path) -> None:
+        timestamp = time.time()
+        with self._play_lock:
+            listeners = list(self._play_listeners)
+        for callback in listeners:
+            try:
+                callback(cue, str(path), timestamp)
+            except Exception:
+                pass
 
     def _init_mixer(self) -> None:
         try:
@@ -84,6 +107,7 @@ class PiAudio:
         if self._closed or self.muted:
             return
         self._start(cue, path, self._sounds.get(cue))
+        self._notify_play(cue, path)
 
     def play_ticks(self, times) -> None:
         """Play the spin tick at each time, in seconds from now."""
@@ -96,6 +120,7 @@ class PiAudio:
             sound = self._pygame.mixer.Sound(str(path)) if self._mixer_ready else None
             self._ticks = (times, path, sound)
         self._start("spin", *self._ticks[1:])
+        self._notify_play("spin", self._ticks[1])
 
     def _start(self, cue: str, path, sound) -> None:
         self.stop(cue)

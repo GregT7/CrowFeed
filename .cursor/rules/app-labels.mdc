@@ -1,0 +1,14 @@
+---
+description: Title Case labels in the CrowFeed phone app
+globs: src/mobile/**
+alwaysApply: false
+---
+
+# App labels
+
+Use Title Case for titles, field labels, buttons, tabs, tooltips, and option names in the phone app.
+
+- `Wi-Fi Name`, `Apply Filters`, `Peanuts`
+- Show machine values with `titleCase` from `lib/format.dart`, so `session_start` reads `Session Start`.
+- Keep full sentences, helper text, and error messages in sentence case.
+- Show times with `formatTimestamp` from `lib/format.dart`.

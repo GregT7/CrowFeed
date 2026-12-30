@@ -1,6 +1,6 @@
 [Unit]
 Description=CrowFeed MVP slot machine and Flask live view
-After=network-online.target
+After=network-online.target display-manager.service
 Wants=network-online.target
 
 [Service]

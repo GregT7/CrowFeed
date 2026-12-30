@@ -67,7 +67,7 @@ Each food is stocked for 10 servings and `total_reward_cutoff` is 40, the full s
 
 ## 2026-12-27 12:09 — Prefer owned LFD-01M
 
-Prefer the owned Hiwonder LFD-01M. Extra servos are allowed if one servo cannot do the 4-food + door job.
+~~Prefer the owned Hiwonder LFD-01M. Extra servos are allowed if one servo cannot do the 4-food + door job.~~ Superseded 2026-12-29: four LFD-01M-class servos, one per food.
 
 ## 2026-12-27 12:09 — Phone live camera view
 
@@ -173,13 +173,25 @@ All code is in `src/`, split by system. `src/machine/` is the Python program, wi
 
 The phone app is a Flutter app in `src/mobile/`, for iPhone and Android, with the ID `com.gregt7.crowfeed`. It has placeholder screens for the live view, recordings, settings, logs and health. The app stays later work, not MVP. iPhone builds run on a macOS cloud agent, because development is on Windows.
 
+## 2026-12-29 01:05 — Four hopper-gate servos and serving sizes
+
+Four foods, four hoppers, four LFD-01M-class servos. One servo per food. One serving is 2 blueberries, 2 mealworms, 1 grape, or 1 peanut.
+
+Each hopper has a metering pocket. At rest the pocket sits under the hopper and fills. The servo moves the pocket away, a shutter covers the hopper so bulk food stays in storage, the pocket dumps to the crow tray, then the pocket returns and refills. Do not open the hopper straight to the crow. A timed gate is not the meter. The crow tray stays open. There is no fifth door servo.
+
+`dispense(food)` moves only that food's servo through fill, dump, and return. Move only one servo at a time: the 18W USB rail is 3.6A at 5V, and one LFD-01M stall is up to 1.1A. Servo power stays on the separate 5V rail with common ground, never Pi 5V.
+
+GPIO: keep button 17 and I2S 18/19/21. Default servo pins in `config.json`: peanuts 12, blueberries 13, grapes 16, mealworms 20. Three extra LFD-01M-class servos are required, about $8–15 each. Do not invent Amazon orders for them.
+
+## 2026-12-29 17:44 — Drop gambling-enable mode
+
+Remove the later gambling-enable mode (US-L22, R-10.24) that would turn the roll count on or off or count completed rolls. The MVP count of remaining rolls stays.
+
 ## Unresolved questions
 
 - Hosyond 5-inch display nits; listing watts are 2.3W
 - Library 3D-print cost, once parts exist
 - Whether the owned 12V-listed button LED lights on the 5V machine supply
-- Exact one-servo vs multi-servo mechanism
-- Serving size per food
 - Runtime hours
 - Budget cap
 - Wi-Fi join vs Pi hotspot

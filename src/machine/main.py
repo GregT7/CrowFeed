@@ -11,13 +11,22 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from config import DEFAULT_CONFIG_PATH, REPO_ROOT, load_config
+from config import (
+    DEFAULT_CONFIG_PATH,
+    REPO_ROOT,
+    load_config,
+    normalize_settings,
+    operator_settings,
+    save_config,
+)
 from hardware import create_hardware, wants_mocks
 from live_view.server import create_app, shutdown_app
 from slot_game.log import EventLog
 from slot_game.round import RoundController
 from slot_game.slot import FOODS, force_grid
 from slot_game.stock import Stock
+from store.sqlite_store import Store
+from store.stats import StatsSampler
 
 
 def parse_force_grid(text: str):
@@ -120,6 +129,19 @@ def _log_path(config: dict) -> Path:
     return REPO_ROOT / raw
 
 
+def _db_path(config: dict, log_path: Path) -> Path:
+    configured_log = Path(str(config.get("log_path", "logs/events.jsonl")))
+    raw = config.get("db_path")
+    # Bench tests point log_path at a temp file. Keep SQLite beside that log
+    # unless the caller also passed an absolute db_path.
+    if configured_log.is_absolute() and (not raw or not Path(str(raw)).is_absolute()):
+        return log_path.parent / "crowfeed.sqlite"
+    if raw:
+        path = Path(str(raw))
+        return path if path.is_absolute() else REPO_ROOT / path
+    return REPO_ROOT / "data" / "crowfeed.sqlite"
+
+
 class CrowFeedApp:
     """Owns the devices, the round controller, and the optional live view server."""
 
@@ -130,8 +152,10 @@ class CrowFeedApp:
         force_grid_value=None,
         enable_flask: bool = True,
         headless: Optional[bool] = None,
+        config_path=None,
     ):
         self.config = dict(config)
+        self.config_path = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
         self.mock = bool(mock)
         self.force_grid_value = force_grid_value
         self.enable_flask = bool(enable_flask)
@@ -140,10 +164,13 @@ class CrowFeedApp:
         self.hardware = None
         self.controller = None
         self.log = None
+        self.store = None
+        self.stats = None
         self.flask_app = None
         self._http_server = None
         self._http_thread = None
         self._stop = threading.Event()
+        self._lock = threading.Lock()
         self._started = False
 
     def start(self) -> None:
@@ -155,7 +182,16 @@ class CrowFeedApp:
             cutoff=int(self.config.get("total_reward_cutoff", 40)),
             foods=self.config.get("foods") or FOODS,
         )
-        self.log = EventLog(_log_path(self.config))
+        log_path = _log_path(self.config)
+        self.store = Store(_db_path(self.config, log_path))
+        self.log = EventLog(log_path, store=self.store)
+        mock_stats = True if self.mock else None
+        self.stats = StatsSampler(
+            self.store,
+            interval_s=float(self.config.get("stats_interval_s", 5)),
+            mock=mock_stats,
+        )
+        self.stats.start()
         self.controller = RoundController(
             self.config,
             stock=stock,
@@ -171,14 +207,32 @@ class CrowFeedApp:
         if self.enable_flask:
             self._start_flask()
         self._started = True
-        self.controller.start_session()
+        with self._lock:
+            self.controller.start_session()
+            if self.log is not None:
+                self.log.write(
+                    "session_start",
+                    extra={"mock": self.mock, "rolls_left": self.controller.rolls_left},
+                )
 
     def _start_flask(self) -> None:
         from werkzeug.serving import make_server
 
+        cameras = getattr(self.hardware, "cameras", None)
         self.flask_app = create_app(
             camera=self.hardware.camera,
+            cameras=cameras,
             mic=self.hardware.mic,
+            recordings_dir=REPO_ROOT / "recordings",
+            log_path=_log_path(self.config),
+            store=self.store,
+            hardware=self.hardware,
+            display=self.hardware.display,
+            audio=self.hardware.audio,
+            get_settings=self.get_settings,
+            put_settings=self.put_settings,
+            mock=self.mock,
+            get_stock=self.get_stock,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))
@@ -194,13 +248,50 @@ class CrowFeedApp:
     def request_stop(self, *_args) -> None:
         self._stop.set()
 
+    def get_settings(self) -> dict:
+        with self._lock:
+            if self.controller is None:
+                return operator_settings(self.config)
+            settings = {**operator_settings(self.config), **self.controller.current_settings()}
+            settings["mute"] = bool(getattr(self.hardware.audio, "muted", settings["mute"]))
+            return settings
+
+    def get_stock(self) -> Optional[dict]:
+        with self._lock:
+            stock = getattr(self.controller, "stock", None)
+            if stock is None:
+                return None
+            remaining = stock.remaining()
+            return {
+                "ok": True,
+                "stock": {food: remaining.get(food, stock.starting_stock) for food in FOODS},
+                "starting_stock": stock.starting_stock,
+                "total_rewards": stock.total_rewards,
+            }
+
+    def put_settings(self, payload) -> dict:
+        with self._lock:
+            current = dict(self.config)
+            if self.hardware is not None:
+                current["mute"] = bool(getattr(self.hardware.audio, "muted", current.get("mute", False)))
+            settings = normalize_settings(payload, current)
+            if self.controller is None:
+                raise RuntimeError("machine is not running")
+            applied = {**settings, **self.controller.apply_settings(settings)}
+            stored = load_config(self.config_path)
+            stored.update(applied)
+            save_config(stored, self.config_path)
+            self.config.update(applied)
+            return applied
+
     def poll_inputs(self) -> None:
-        self._poll_keys()
-        if self.controller is None:
-            return
-        if self.force_grid_value is not None and self.controller.state in ("idle", "stopped"):
-            self.controller.force_next_grid(self.force_grid_value)
-        self.controller.tick()
+        with self._lock:
+            self._poll_keys()
+            if self.controller is None:
+                return
+            if self.force_grid_value is not None and self.controller.state in ("idle", "stopped"):
+                self.controller.force_next_grid(self.force_grid_value)
+            self.controller.tick()
 
     def _poll_keys(self) -> None:
         if self.hardware.keys is not None and self.hardware.keys.poll():
@@ -242,6 +333,12 @@ class CrowFeedApp:
             except Exception:
                 pass
             self.flask_app = None
+        if self.stats is not None:
+            try:
+                self.stats.close()
+            except Exception:
+                pass
+            self.stats = None
         if self.controller is not None:
             try:
                 self.controller.close()
@@ -256,14 +353,27 @@ class CrowFeedApp:
                         closer()
                     except Exception:
                         pass
+        if self.store is not None:
+            try:
+                self.store.close()
+            except Exception:
+                pass
+            self.store = None
         if self.hardware is not None and not self.enable_flask:
-            for name in ("camera", "mic"):
-                closer = getattr(getattr(self.hardware, name, None), "close", None)
+            cameras = getattr(self.hardware, "cameras", None) or [self.hardware.camera]
+            for camera in cameras:
+                closer = getattr(camera, "close", None)
                 if callable(closer):
                     try:
                         closer()
                     except Exception:
                         pass
+            closer = getattr(self.hardware.mic, "close", None)
+            if callable(closer):
+                try:
+                    closer()
+                except Exception:
+                    pass
         self._started = False
 
 
@@ -278,6 +388,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         force_grid_value=forced,
         enable_flask=not args.no_flask,
         headless=True if args.headless else None,
+        config_path=args.config,
     )
 
     def _handle_signal(_signum, _frame):

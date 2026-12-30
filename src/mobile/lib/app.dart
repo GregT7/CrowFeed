@@ -5,6 +5,7 @@ import 'live_view/live_view_screen.dart';
 import 'logs/logs_screen.dart';
 import 'recordings/recordings_screen.dart';
 import 'settings/settings_screen.dart';
+import 'theme.dart';
 
 /// The app's theme, with [HomeShell] as its only page.
 class CrowFeedApp extends StatelessWidget {
@@ -14,18 +15,11 @@ class CrowFeedApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'CrowFeed',
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
+      debugShowCheckedModeBanner: false,
+      theme: pixelTheme(),
       home: const HomeShell(),
     );
   }
-
-  ThemeData _theme(Brightness brightness) => ThemeData(
-    colorScheme: ColorScheme.fromSeed(
-      seedColor: Colors.amber,
-      brightness: brightness,
-    ),
-  );
 }
 
 /// The bottom navigation bar and the screen picked in it.
@@ -37,27 +31,71 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  static const _tabs = <({String label, IconData icon, Widget screen})>[
-    (label: 'Live', icon: Icons.videocam, screen: LiveViewScreen()),
-    (label: 'Recordings', icon: Icons.folder, screen: RecordingsScreen()),
-    (label: 'Logs', icon: Icons.list_alt, screen: LogsScreen()),
-    (label: 'Health', icon: Icons.health_and_safety, screen: HealthScreen()),
-    (label: 'Settings', icon: Icons.settings, screen: SettingsScreen()),
-  ];
-
+  final _live = LiveConnection();
   int _selected = 0;
+  String _logsPart = '';
+
+  void _filterLogs(String part) {
+    setState(() {
+      _logsPart = part;
+      _selected = 2;
+    });
+  }
+
+  Widget _screen() {
+    switch (_selected) {
+      case 1:
+        return const RecordingsScreen();
+      case 2:
+        return LogsScreen(
+          partFilter: _logsPart,
+          onPartChanged: (part) => _logsPart = part,
+        );
+      case 3:
+        return HealthScreen(onFilterLogs: _filterLogs);
+      case 4:
+        return SettingsScreen(
+          onDefaultView: (id) {
+            final views = _live.views;
+            if (views != null) _live.viewId = views.pick(id);
+          },
+        );
+      default:
+        return LiveViewScreen(connection: _live);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: _tabs[_selected].screen,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selected,
-        onDestinationSelected: (index) => setState(() => _selected = index),
-        destinations: [
-          for (final tab in _tabs)
-            NavigationDestination(icon: Icon(tab.icon), label: tab.label),
-        ],
+      body: _screen(),
+      bottomNavigationBar: DecoratedBox(
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Pixel.gold, width: 3)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: NavigationBar(
+            selectedIndex: _selected,
+            onDestinationSelected: (index) => setState(() => _selected = index),
+            destinations: const [
+              NavigationDestination(icon: Icon(Icons.videocam), label: 'Live'),
+              NavigationDestination(
+                icon: Icon(Icons.folder),
+                label: 'Recordings',
+              ),
+              NavigationDestination(icon: Icon(Icons.list_alt), label: 'Logs'),
+              NavigationDestination(
+                icon: Icon(Icons.health_and_safety),
+                label: 'Health',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.settings),
+                label: 'Settings',
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

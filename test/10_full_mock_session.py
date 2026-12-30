@@ -90,6 +90,7 @@ def main() -> int:
                 "result_pause_ms": 10,
                 "win_highlight_ms": 10,
                 "win_popup_ms": 10,
+                "lock_during_sound": False,
                 "start_ms": 20,
                 "end_ms": 20,
                 "roll_count_step_ms": 1,
@@ -122,6 +123,11 @@ def main() -> int:
                 html = response.read().decode("utf-8", errors="replace").lower()
                 check("live page loads", response.status == 200)
                 check("live page has video", "/video" in html or "<img" in html)
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/cameras", timeout=3) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+                ids = [item.get("id") for item in (payload.get("cameras") or [])]
+                check("mock lists two cameras and display", ids == ["csi", "usb", "display"], str(ids))
+                check("mock main camera", payload.get("main") == "csi", str(payload))
 
             app.controller.force_next_grid(WIN_GRID)
             button.queue_press()
@@ -169,6 +175,7 @@ def main() -> int:
                 "result_pause_ms": 10,
                 "win_highlight_ms": 10,
                 "win_popup_ms": 10,
+                "lock_during_sound": False,
                 "start_ms": 20,
                 "end_ms": 20,
                 "roll_count_step_ms": 1,

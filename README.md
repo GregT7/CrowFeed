@@ -14,9 +14,10 @@ src/machine/         the machine's Python program
   hardware.py        picks the real Pi devices or the mocks
   generate_assets.py makes the files in assets/
   slot_game/         the slot: rules, stock, rolls, and the pygame drawing
-  live_view/         the Flask site that streams the camera and mic to a phone
+  live_view/         the Flask site that streams the cameras and mic, and records them
+  network/           passworded hotspot and operator-only SSH helpers
   pi/                the real display, speaker, camera, mic, button and servo
-src/mobile/          the Flutter phone app; live view of the camera and microphone, other screens still placeholders
+src/mobile/          the Flutter phone app; live view, recordings, logs, health, and settings
 test/                tests, run in number order
   mocks/             stand-ins for the Pi devices, used by --mock and the tests
 assets/              art and sounds
@@ -48,7 +49,7 @@ python src/machine/main.py --mock
 
 The mock window shows the slot. Press **SPACE** to spin. Press **M** to mute or unmute the game sounds. Press **ESC** or **Q** to quit.
 
-Phone live view while that process is running: [http://127.0.0.1:5000/](http://127.0.0.1:5000/)
+Phone live view while that process is running: [http://127.0.0.1:5000/](http://127.0.0.1:5000/). After Start live view, Record starts a recording and a second press stops it. Mock mode on this laptop records the mock camera and mic.
 
 Bench helpers:
 
@@ -95,7 +96,7 @@ Run the incremental suite from the repo root:
 python test/run_all.py
 ```
 
-That runs `test/00_structure.py` through `test/10_full_mock_session.py` and stops at the first failure. Order and purpose are listed in `test/README.md`.
+That runs `test/00_structure.py` through `test/10_full_mock_session.py` and `test/13_wifi_ssh.py`, and stops at the first failure. Order and purpose are listed in `test/README.md`.
 
 Pi hardware smoke (skips automatically off-Pi):
 
