@@ -465,7 +465,7 @@ ThemeData pixelTheme() {
     colorScheme: scheme,
     fontFamily: pixelFont,
     scaffoldBackgroundColor: Colors.transparent,
-    canvasColor: Pixel.plank,
+    canvasColor: Pixel.woodDark,
     splashFactory: NoSplash.splashFactory,
     highlightColor: Pixel.gold.withValues(alpha: 0.15),
   );
@@ -551,7 +551,7 @@ ThemeData pixelTheme() {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: Pixel.ink,
+      fillColor: Pixel.woodDark,
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       border: _field(Pixel.border),
@@ -595,9 +595,18 @@ ThemeData pixelTheme() {
       shape: const PixelBorder(side: BorderSide(color: Pixel.gold, width: 3)),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: Pixel.plank,
+      color: Pixel.woodDark,
       shape: const PixelBorder(side: BorderSide(color: Pixel.gold, width: 3)),
       textStyle: _font(18, Pixel.cream),
+    ),
+    dropdownMenuTheme: DropdownMenuThemeData(
+      textStyle: _font(18, Pixel.cream),
+      menuStyle: MenuStyle(
+        backgroundColor: const WidgetStatePropertyAll(Pixel.woodDark),
+        shape: const WidgetStatePropertyAll(
+          PixelBorder(side: BorderSide(color: Pixel.gold, width: 3)),
+        ),
+      ),
     ),
     datePickerTheme: DatePickerThemeData(
       backgroundColor: Pixel.plank,
@@ -776,6 +785,7 @@ class PixelPanel extends StatelessWidget {
             ),
           Material(
             type: MaterialType.transparency,
+            color: Pixel.woodDark,
             child: Padding(padding: const EdgeInsets.all(12), child: child),
           ),
         ],
@@ -795,8 +805,8 @@ class PixelTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      decoration: WoodDecoration(frame: border, width: 3, shade: 0.1),
-      child: Material(type: MaterialType.transparency, child: child),
+      decoration: WoodDecoration(frame: border, width: 3, shade: 0.35),
+      child: Material(color: Pixel.woodDark, child: child),
     );
   }
 }
