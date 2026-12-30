@@ -67,6 +67,8 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
   bool _muted = false;
   bool _scrubbing = false;
   bool _resume = false;
+  bool _controls = true;
+  Timer? _hide;
   double _position = 0;
   int _index = -1;
   int _wanted = -1;
@@ -110,6 +112,7 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
   void dispose() {
     widget.pauses?.removeListener(pause);
     _timer?.cancel();
+    _hide?.cancel();
     _sound.stop();
     super.dispose();
   }
@@ -228,6 +231,30 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
     } else {
       _play();
     }
+    _showControls();
+  }
+
+  void _showControls() {
+    _hide?.cancel();
+    if (mounted) setState(() => _controls = true);
+    _hide = Timer(const Duration(seconds: 3), () {
+      if (mounted && !_scrubbing) setState(() => _controls = false);
+    });
+  }
+
+  void _tapPicture() {
+    if (!_controls) {
+      if (!_playing) _play();
+      _showControls();
+      return;
+    }
+    if (_playing) {
+      pause();
+      _showControls();
+      return;
+    }
+    _play();
+    _showControls();
   }
 
   void _play() {
@@ -309,6 +336,7 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
     pause();
     _resume = wasPlaying;
     setState(() => _scrubbing = true);
+    _showControls();
   }
 
   void _endScrub(double value) {
@@ -316,6 +344,7 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
     setState(() => _scrubbing = false);
     if (_resume && _position < _duration) _play();
     _resume = false;
+    _showControls();
   }
 
   void _toggleMute() {
@@ -386,75 +415,93 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          AspectRatio(
-            aspectRatio: ratio,
-            child: ColoredBox(color: Pixel.ink, child: _picture(audioOnly)),
-          ),
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: _scrubbing ? 10 : 6,
-              activeTrackColor: Pixel.red,
-              inactiveTrackColor: Pixel.ink,
-              thumbColor: Pixel.red,
-            ),
-            child: Slider(
-              key: const Key('scrub-bar'),
-              value: duration > 0 ? _position.clamp(0.0, duration) : 0,
-              max: duration > 0 ? duration : 1,
-              semanticFormatterCallback: (value) => formatClock(value),
-              onChangeStart: ready ? _startScrub : null,
-              onChanged: ready ? _seek : null,
-              onChangeEnd: ready ? _endScrub : null,
-            ),
-          ),
-          Row(
-            children: [
-              Tooltip(
-                message: _playing ? 'Pause' : 'Play',
-                child: FilledButton.icon(
-                  key: const Key('play-pause'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _playing ? Pixel.orange : Pixel.green,
-                    foregroundColor: Pixel.ink,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                  ),
-                  onPressed: ready ? _toggle : null,
-                  icon: PixelIcon(_playing ? Icons.pause : Icons.play_arrow),
-                  label: Text(_playing ? 'Pause' : 'Play'),
+          GestureDetector(
+            key: const Key('player-picture'),
+            onTap: ready ? _tapPicture : null,
+            child: AspectRatio(
+              aspectRatio: ratio,
+              child: ColoredBox(
+                color: Pixel.ink,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _picture(audioOnly),
+                    if (!_playing)
+                      const Center(
+                        child: PixelIcon(
+                          Icons.play_arrow,
+                          size: 56,
+                          color: Pixel.cream,
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(
-                      '${formatClock(_position)} / ${formatClock(duration)}',
-                      key: const Key('playback-time'),
-                      style: const TextStyle(
-                        fontFamily: pixelFont,
-                        fontSize: 18,
-                        color: Pixel.cream,
-                      ),
+            ),
+          ),
+          if (_controls) ...[
+            Row(
+              children: [
+                IconButton(
+                  key: const Key('play-pause'),
+                  tooltip: _playing ? 'Pause' : 'Play',
+                  onPressed: ready ? _toggle : null,
+                  icon: PixelIcon(
+                    _playing ? Icons.pause : Icons.play_arrow,
+                    color: _playing ? Pixel.orange : Pixel.green,
+                  ),
+                ),
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: _scrubbing ? 10 : 6,
+                      activeTrackColor: Pixel.red,
+                      inactiveTrackColor: Pixel.ink,
+                      thumbColor: Pixel.red,
+                    ),
+                    child: Slider(
+                      key: const Key('scrub-bar'),
+                      value: duration > 0 ? _position.clamp(0.0, duration) : 0,
+                      max: duration > 0 ? duration : 1,
+                      semanticFormatterCallback: (value) => formatClock(value),
+                      onChangeStart: ready ? _startScrub : null,
+                      onChanged: ready ? _seek : null,
+                      onChangeEnd: ready ? _endScrub : null,
                     ),
                   ),
                 ),
-              ),
-              IconButton(
-                key: const Key('mute'),
-                tooltip: _muted ? 'Unmute' : 'Mute',
-                onPressed: _wav == null ? null : _toggleMute,
-                icon: PixelIcon(
-                  _muted || _wav == null ? Icons.volume_off : Icons.volume_up,
-                  color: _wav == null
-                      ? Pixel.border
-                      : _muted
-                      ? Pixel.red
-                      : Pixel.teal,
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${formatClock(_position)} / ${formatClock(duration)}',
+                    key: const Key('playback-time'),
+                    style: const TextStyle(
+                      fontFamily: pixelFont,
+                      fontSize: 18,
+                      color: Pixel.cream,
+                    ),
+                  ),
                 ),
-              ),
-            ],
-          ),
+                IconButton(
+                  key: const Key('mute'),
+                  tooltip: _muted ? 'Unmute' : 'Mute',
+                  onPressed: _wav == null ? null : _toggleMute,
+                  icon: PixelIcon(
+                    _muted || _wav == null ? Icons.volume_off : Icons.volume_up,
+                    color: _wav == null
+                        ? Pixel.border
+                        : _muted
+                        ? Pixel.red
+                        : Pixel.teal,
+                  ),
+                ),
+              ],
+            ),
+          ] else
+            const SizedBox(key: Key('playback-time'), height: 0),
         ],
       ),
     );

@@ -264,7 +264,7 @@ void main() {
       tester.getTopLeft(find.byType(RecordingPlayer)).dy,
       lessThan(tester.getTopLeft(find.text('Rename Folder')).dy),
     );
-    expect(find.text('Play'), findsOneWidget);
+    expect(find.byTooltip('Play'), findsOneWidget);
     expect(client.files, 1);
     expect(client.frames, 0);
     expect(find.byTooltip('Rename File'), findsNWidgets(3));
@@ -383,10 +383,13 @@ void main() {
     String clock() =>
         tester.widget<Text>(find.byKey(const Key('playback-time'))).data!;
     Color? playColor() => tester
-        .widget<FilledButton>(find.byKey(const Key('play-pause')))
-        .style!
-        .backgroundColor!
-        .resolve({});
+        .widget<PixelIcon>(
+          find.descendant(
+            of: find.byKey(const Key('play-pause')),
+            matching: find.byType(PixelIcon),
+          ),
+        )
+        .color;
     Uint8List shown() =>
         (tester
                     .widget<Image>(
@@ -404,7 +407,7 @@ void main() {
     await tester.tap(find.byKey(const Key('play-pause')));
     await tester.pump(const Duration(milliseconds: 1200));
     expect(playColor(), Pixel.orange);
-    expect(find.text('Pause'), findsOneWidget);
+    expect(find.byTooltip('Pause'), findsOneWidget);
     expect(clock(), '0:01 / 0:10');
 
     await tester.tap(find.byTooltip('Mute'));
@@ -432,7 +435,7 @@ void main() {
     expect(scrubbed.value, greaterThan(5));
     await drag.up();
     await tester.pumpAndSettle();
-    expect(find.text('Play'), findsOneWidget);
+    expect(find.byTooltip('Play'), findsOneWidget);
   });
 
   testWidgets('opens every kind of file and goes back to the folder', (
