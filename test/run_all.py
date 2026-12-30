@@ -36,6 +36,7 @@ TESTS = [
     "19_settings_log.py",
     "20_feed_now.py",
     "21_presets.py",
+    "22_icon.py",
 ]
 
 
