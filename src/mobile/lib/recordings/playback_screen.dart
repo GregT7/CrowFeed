@@ -399,6 +399,7 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
         children: [
           GestureDetector(
             key: const Key('player-picture'),
+            behavior: HitTestBehavior.opaque,
             onTap: ready ? _tapPicture : null,
             child: AspectRatio(
               aspectRatio: ratio,
@@ -416,44 +417,55 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
                           color: Pixel.cream,
                         ),
                       ),
+                    if (_controls)
+                      Align(
+                        alignment: Alignment.bottomCenter,
+                        child: ColoredBox(
+                          key: const Key('scrub-overlay'),
+                          color: const Color(0x99000000),
+                          child: Row(
+                            children: [
+                              IconButton(
+                                key: const Key('play-pause'),
+                                tooltip: _playing ? 'Pause' : 'Play',
+                                onPressed: ready ? _toggle : null,
+                                icon: PixelIcon(
+                                  _playing ? Icons.pause : Icons.play_arrow,
+                                  color: _playing ? Pixel.orange : Pixel.green,
+                                ),
+                              ),
+                              Expanded(
+                                child: SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    trackHeight: _scrubbing ? 10 : 6,
+                                    activeTrackColor: Pixel.red,
+                                    inactiveTrackColor: Pixel.ink,
+                                    thumbColor: Pixel.red,
+                                  ),
+                                  child: Slider(
+                                    key: const Key('scrub-bar'),
+                                    value: duration > 0
+                                        ? _position.clamp(0.0, duration)
+                                        : 0,
+                                    max: duration > 0 ? duration : 1,
+                                    semanticFormatterCallback: (value) =>
+                                        formatClock(value),
+                                    onChangeStart: ready ? _startScrub : null,
+                                    onChanged: ready ? _seek : null,
+                                    onChangeEnd: ready ? _endScrub : null,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
             ),
           ),
-          if (_controls) ...[
-            Row(
-              children: [
-                IconButton(
-                  key: const Key('play-pause'),
-                  tooltip: _playing ? 'Pause' : 'Play',
-                  onPressed: ready ? _toggle : null,
-                  icon: PixelIcon(
-                    _playing ? Icons.pause : Icons.play_arrow,
-                    color: _playing ? Pixel.orange : Pixel.green,
-                  ),
-                ),
-                Expanded(
-                  child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: _scrubbing ? 10 : 6,
-                      activeTrackColor: Pixel.red,
-                      inactiveTrackColor: Pixel.ink,
-                      thumbColor: Pixel.red,
-                    ),
-                    child: Slider(
-                      key: const Key('scrub-bar'),
-                      value: duration > 0 ? _position.clamp(0.0, duration) : 0,
-                      max: duration > 0 ? duration : 1,
-                      semanticFormatterCallback: (value) => formatClock(value),
-                      onChangeStart: ready ? _startScrub : null,
-                      onChanged: ready ? _seek : null,
-                      onChangeEnd: ready ? _endScrub : null,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+          if (_controls)
             Row(
               children: [
                 Expanded(
@@ -481,8 +493,8 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
                   ),
                 ),
               ],
-            ),
-          ] else
+            )
+          else
             const SizedBox(key: Key('playback-time'), height: 0),
         ],
       ),

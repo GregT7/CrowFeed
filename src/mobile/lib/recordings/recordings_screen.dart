@@ -47,6 +47,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   RecordingSortField _sortField = RecordingSortField.created;
   RecordingSortOrder _sortOrder = RecordingSortOrder.descending;
   final _previews = <String, Uint8List>{};
+  String? _combinedFile;
   final _filePreviews = <String, Future<Uint8List>>{};
   final _pauses = ValueNotifier<int>(0);
   final _sources = <String>{...combineSources};
@@ -158,6 +159,36 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
       } on Exception {
         // A missing still leaves the folder icon in place.
       }
+    }
+  }
+
+  Future<void> _deleteFolder(RecordingFolder folder) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => PixelDialog(
+        title: const Text('Delete Folder'),
+        content: Text('Delete ${folder.name} and every file in it?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm-delete'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _client!.deleteFolder(folder.name);
+      if (_open?.name == folder.name) _open = null;
+      await _reload();
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString());
     }
   }
 
@@ -334,6 +365,9 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         await dir.delete(recursive: true);
       } on FileSystemException {
         // The next export clears it.
+      }
+      if (mounted) {
+        setState(() => _combinedFile = status.file ?? '${folder.name}.mp4');
       }
       return 'Saved the combined video to Photos.';
     });
@@ -522,27 +556,40 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         leading: SizedBox(
           width: 56,
           height: 56,
-          child: preview == null
-              ? const PixelIcon(Icons.folder, size: 40)
-              : Image.memory(
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              const PixelIcon(Icons.folder, size: 40),
+              if (preview != null)
+                Image.memory(
                   preview,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) =>
-                      const PixelIcon(Icons.folder, size: 40),
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),
+            ],
+          ),
         ),
         title: Text(folder.name),
         subtitle: Text(
           _inProgress(folder)
               ? 'Recording Now'
-              : 'Last Updated: ${formatAgo(folder.updated)}\n'
-                    'Created: ${formatClockTimestamp(folder.created)}',
+              : 'Created: ${formatClockTimestamp(folder.created)}\n'
+                    'Last Updated: ${formatAgo(folder.updated)}',
           style: const TextStyle(fontSize: 15, color: Pixel.muted),
         ),
         isThreeLine: true,
+        trailing: _inProgress(folder)
+            ? null
+            : IconButton(
+                key: Key('delete-${folder.name}'),
+                tooltip: 'Delete Folder',
+                onPressed: _busy ? null : () => _deleteFolder(folder),
+                icon: const PixelIcon(Icons.delete, color: Pixel.red),
+              ),
         onTap: () => setState(() {
           _open = folder;
           _exportNote = null;
+          _combinedFile = null;
         }),
       ),
     );
@@ -567,10 +614,13 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
             )
           else if (client != null)
             RecordingPlayer(
-              key: ValueKey('player:${folder.created}:${folder.updated}'),
+              key: ValueKey(
+                'player:${folder.created}:${folder.updated}:${_combinedFile ?? ''}',
+              ),
               client: client,
               folder: folder.name,
               recording: folder,
+              file: _combinedFile,
               pauses: _pauses,
             ),
           const SizedBox(height: 16),

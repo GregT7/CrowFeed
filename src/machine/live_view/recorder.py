@@ -760,6 +760,16 @@ class Recorder:
             "folders": folders,
         }
 
+    def delete_folder(self, folder: str) -> dict:
+        src = self._folder_path(folder)
+        if self.is_busy(src):
+            raise RecordingError("cannot delete while combining", 409)
+        with self._lock:
+            if self._active and self._folder is not None and self._folder.resolve() == src.resolve():
+                raise RecordingError("cannot delete the recording in progress", 409)
+            shutil.rmtree(src)
+        return {"ok": True, "folder": folder}
+
     def rename_folder(self, folder: str, name: str) -> dict:
         src = self._folder_path(folder)
         dest_name = safe_name(name)

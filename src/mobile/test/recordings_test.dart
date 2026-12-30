@@ -253,6 +253,12 @@ void main() {
       ),
       findsOneWidget,
     );
+    final subtitle = tester.widget<Text>(
+      find.textContaining('Created: ${formatClockTimestamp('2026-01-01T00:00:00+00:00')}'),
+    );
+    expect(subtitle.data!.indexOf('Created:'), lessThan(subtitle.data!.indexOf('Last Updated:')));
+    expect(find.byIcon(Icons.folder), findsWidgets);
+    expect(find.byType(Image), findsWidgets);
 
     await tester.tap(find.text('morning'));
     await tester.pumpAndSettle();
@@ -367,6 +373,27 @@ void main() {
     expect(client.exported, ['camera']);
     expect(phone.video, endsWith('morning.mp4'));
     expect(find.text('Saved the combined video to Photos.'), findsOneWidget);
+    expect(client.played, contains('combined.mp4'));
+  });
+
+  testWidgets('delete removes a finished folder after confirm', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final client = _FakeClient([
+      _folder(name: 'morning', created: '2026-01-01', updated: '2026-01-02'),
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(home: RecordingsScreen(client: client)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('delete-morning')));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete morning and every file in it?'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('confirm-delete')));
+    await tester.pumpAndSettle();
+    expect(client.deleted, ['morning']);
+    expect(find.text('morning'), findsNothing);
   });
 
   testWidgets('plays, mutes, and scrubs the inline recording', (tester) async {
@@ -430,7 +457,11 @@ void main() {
     expect(playColor(), Pixel.green);
 
     final before = shown();
+    final picture = tester.getRect(find.byKey(const Key('player-picture')));
     final bar = tester.getRect(find.byKey(const Key('scrub-bar')));
+    expect(bar.top, greaterThanOrEqualTo(picture.top));
+    expect(bar.bottom, lessThanOrEqualTo(picture.bottom + 1));
+    expect(find.byKey(const Key('scrub-overlay')), findsOneWidget);
     final drag = await tester.startGesture(
       Offset(bar.left + 30, bar.center.dy),
     );
@@ -626,7 +657,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('playback-frame-0')), findsOneWidget);
     expect(client.frames, 0);
-    await tester.tap(find.byKey(const Key('player-picture')));
+    await tester.tap(find.byKey(const Key('play-pause')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.byKey(const Key('playback-frame-2')), findsOneWidget);
@@ -665,6 +696,7 @@ class _FakeClient extends RecordingsClient {
   final fetched = <String>[];
   final played = <String?>[];
   final decoded = <String?>[];
+  final deleted = <String>[];
 
   @override
   Future<Uint8List> fetchFile(String folder, String file) async {
@@ -696,6 +728,12 @@ class _FakeClient extends RecordingsClient {
 
   @override
   Future<void> renameFile(String folder, String file, String name) async {}
+
+  @override
+  Future<void> deleteFolder(String folder) async {
+    deleted.add(folder);
+    _folders.removeWhere((item) => item.name == folder);
+  }
 
   @override
   Future<PlaybackInfo> playback(String folder, {String? file}) async {

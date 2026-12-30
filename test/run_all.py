@@ -41,6 +41,7 @@ TESTS = [
     "24_training_screens.py",
     "25_feed_lock.py",
     "26_live_session.py",
+    "27_delete_recording.py",
 ]
 
 

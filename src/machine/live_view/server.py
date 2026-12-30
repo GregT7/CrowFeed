@@ -835,6 +835,14 @@ def create_app(
     def recordings_list():
         return jsonify(recorder.list_recordings())
 
+    @app.route("/recordings/delete", methods=["POST"])
+    def recordings_delete_folder():
+        body = _json_body()
+        try:
+            return jsonify(recorder.delete_folder(body.get("folder", "")))
+        except RecordingError as exc:
+            return _recording_error(exc)
+
     @app.route("/recordings/rename", methods=["POST"])
     def recordings_rename_folder():
         body = _json_body()

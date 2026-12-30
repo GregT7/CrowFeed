@@ -32,6 +32,10 @@ class RecordingsClient {
     await _json('POST', '/recordings/rename', {'folder': folder, 'name': name});
   }
 
+  Future<void> deleteFolder(String folder) async {
+    await _json('POST', '/recordings/delete', {'folder': folder});
+  }
+
   Future<void> renameFile(String folder, String file, String name) async {
     await _json('POST', '/recordings/rename_file', {
       'folder': folder,
