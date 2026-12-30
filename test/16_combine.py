@@ -92,7 +92,7 @@ def main() -> int:
             screen = client.get(f"/recordings/{folder}/playback?file=game_display.avi").get_json()
             check(
                 "plays the game display",
-                screen["camera"] == "game_display.avi" and screen["width"] == 320 and screen["mic"] == "speaker_audio.wav",
+                screen["camera"] == "game_display.avi" and screen["width"] == 320 and not screen.get("has_audio"),
                 str(screen),
             )
 

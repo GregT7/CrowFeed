@@ -95,22 +95,24 @@ class MockAudio:
         if not path.is_file():
             raise FileNotFoundError(f"Missing audio asset: {path}")
         self.last_played.append(cue)
-        if self._closed or self.muted:
+        if self._closed:
             return
-        self._start(cue, path, self._sounds.get(cue))
+        if not self.muted:
+            self._start(cue, path, self._sounds.get(cue))
         self._notify_play(cue, path)
 
     def play_ticks(self, times) -> None:
         """Play the spin tick at each time, in seconds from now."""
         self.last_played.append("spin")
-        if self._closed or self.muted:
+        if self._closed:
             return
         times = tuple(times)
         if self._ticks is None or self._ticks[0] != times:
             path = render_ticks(times)
             sound = self._pygame.mixer.Sound(str(path)) if self._mixer_ready else None
             self._ticks = (times, path, sound)
-        self._start("spin", *self._ticks[1:])
+        if not self.muted:
+            self._start("spin", *self._ticks[1:])
         self._notify_play("spin", self._ticks[1])
 
     def _start(self, cue: str, path, sound) -> None:

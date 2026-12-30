@@ -655,6 +655,7 @@ class _FakeClient extends RecordingsClient {
   Future<PlaybackInfo> playback(String folder, {String? file}) async {
     played.add(file);
     final audioOnly = file?.endsWith('.wav') ?? false;
+    final silentAvi = file?.toLowerCase().endsWith('.avi') ?? false;
     return PlaybackInfo(
       folder: folder,
       fps: 8,
@@ -666,10 +667,10 @@ class _FakeClient extends RecordingsClient {
       videoStart: 0,
       audioStart: 0,
       hasVideo: !audioOnly,
-      hasAudio: true,
+      hasAudio: !silentAvi,
       decoded: file?.endsWith('.mp4') ?? false,
       camera: audioOnly ? null : file ?? 'main_camera.avi',
-      mic: 'microphone.wav',
+      mic: silentAvi ? null : 'microphone.wav',
       logs: 'machine_logs.jsonl',
     );
   }

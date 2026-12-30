@@ -899,15 +899,12 @@ class Recorder:
             )
             return media
 
-        media["video"] = path
+        # MJPEG AVI files are picture-only. Sound lives in the WAV tracks.
+        media.update(video=path, mic=None, audio=None, audio_start=0.0)
         if name != sources.get("camera"):
             media["fps"] = avi_fps(path) or fps
             if name == track_file(directory, meta, "screen"):
                 media["video_start"] = float(meta.get("screen_start") or 0.0)
-                speaker = track_file(directory, meta, "speaker")
-                if speaker and speaker.lower().endswith(".wav"):
-                    media.update(mic=speaker, audio=directory / speaker,
-                                 audio_start=float(meta.get("speaker_start") or 0.0))
             else:
                 mapped = meta.get("files") or {}
                 for extra in meta.get("extra_cameras") or []:
@@ -1084,6 +1081,12 @@ class Recorder:
     def _snapshot_logs(self, folder: Path) -> None:
         dest = folder / LOGS_NAME
         source = self.log_path
+        if source is None or not source.is_file():
+            from live_view.logs import default_log_path
+
+            fallback = default_log_path()
+            if fallback.is_file():
+                source = fallback
         if source is not None and source.is_file():
             shutil.copyfile(source, dest)
         else:

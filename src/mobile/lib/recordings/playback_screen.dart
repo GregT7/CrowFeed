@@ -26,7 +26,7 @@ String formatClock(double seconds) {
 /// Plays a recording, or one video or audio [file] in it.
 ///
 /// Frames come from `main_camera.avi` and sound from `microphone.wav` unless
-/// [file] names another video or WAV.
+/// [file] names another video or WAV. AVI files play without sound.
 class RecordingPlayer extends StatefulWidget {
   const RecordingPlayer({
     super.key,

@@ -202,6 +202,8 @@ def check_extra_cameras_and_files(root: Path, failures: list) -> None:
             info = client.get(f"/recordings/{folder}/playback?file={video.name}").get_json()
             if info.get("camera") != video.name or (info.get("width"), info.get("height")) != size:
                 failures.append(f"{video.name} playback info {info!r}")
+            if info.get("has_audio") or info.get("mic"):
+                failures.append(f"{video.name} playback attached sound {info!r}")
             frame = client.get(f"/recordings/{folder}/playback/frame/0?file={video.name}").data
             if jpeg_size(frame) != size:
                 failures.append(f"{video.name} playback frame used another camera")
@@ -457,6 +459,14 @@ def main() -> int:
                 preview = response.read()
                 if preview[:2] != b"\xff\xd8":
                     failures.append("video preview was not a JPEG")
+            with http_get(base + f"/recordings/{folder_url}/playback?file=main_camera.avi") as response:
+                camera_play = read_json(response)
+                if camera_play.get("has_audio") or camera_play.get("mic"):
+                    failures.append(f"main_camera.avi playback attached sound {camera_play!r}")
+            with http_get(base + f"/recordings/{folder_url}/playback?file=game_display.avi") as response:
+                screen_play = read_json(response)
+                if screen_play.get("has_audio") or screen_play.get("mic"):
+                    failures.append(f"game_display.avi playback attached sound {screen_play!r}")
 
             with http_get(base + f"/recordings/{folder_url}/files/game_display.avi/preview") as response:
                 preview = response.read()
