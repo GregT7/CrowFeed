@@ -197,6 +197,17 @@ void main() {
     expect(find.text('Settings saved.'), findsNothing);
   });
 
+  testWidgets('one food can stay selected and saved', (tester) async {
+    await open(tester);
+    for (final food in ['blueberries', 'grapes', 'mealworms']) {
+      await press(tester, find.byKey(Key('food-$food')));
+    }
+    expect(find.text('Pick at least one food.'), findsNothing);
+    await press(tester, find.text('Save'));
+    expect(saves.single.foods, ['peanuts']);
+    expect(find.text('Settings saved.'), findsOneWidget);
+  });
+
   testWidgets('restart after saving asks first and reloads settings', (
     tester,
   ) async {

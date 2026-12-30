@@ -255,11 +255,17 @@ def main() -> int:
         ctrl, display, audio, button, servo, log = _controller(
             tmp, stock=stock, total_reward_cutoff=20, win_rate=100
         )
-        for _ in range(3):
-            if ctrl.state == "idle":
-                _play(ctrl, button)
+        saw_one_food = False
+        for _ in range(8):
+            if ctrl.state != "idle":
+                break
+            if sum(1 for count in ctrl.stock.remaining().values() if count > 0) == 1:
+                saw_one_food = True
+            _play(ctrl, button)
         check("never dispenses an empty food", len(set(servo.dispenses)) == len(servo.dispenses), str(servo.dispenses))
-        check("stops with under two foods", ctrl.state == "stopped", ctrl.state)
+        check("played on with one food left", saw_one_food)
+        check("stops when no foods remain", ctrl.state == "stopped", ctrl.state)
+        check("no servings left", all(count == 0 for count in ctrl.stock.remaining().values()), str(ctrl.stock.remaining()))
         check("stopped idle shows out of food", any(c[0] == "out_of_food" for c in display.calls))
 
         before_stock = ctrl.stock.remaining()

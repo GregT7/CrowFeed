@@ -7,8 +7,22 @@ from collections import Counter
 from typing import Iterable, Mapping, Optional, Sequence
 
 FOODS = ("peanuts", "blueberries", "grapes", "mealworms")
+BLANK = "blank"
+REEL_SYMBOLS = FOODS + (BLANK,)
 
 Grid = list[list[str]]
+
+
+def reel_symbols(foods: Sequence[str]) -> tuple[str, ...]:
+    """Foods on the reels. One food also puts blank on the reels so losses stay possible."""
+    chosen = tuple(foods)
+    if len(chosen) < 2:
+        return chosen + (BLANK,)
+    return chosen
+
+
+def is_food(symbol: str) -> bool:
+    return symbol in FOODS
 
 
 def force_grid(grid: Sequence[Sequence[str]]) -> Grid:
@@ -19,7 +33,7 @@ def force_grid(grid: Sequence[Sequence[str]]) -> Grid:
     for row in grid:
         copied_row = []
         for symbol in row:
-            if symbol not in FOODS:
+            if symbol not in REEL_SYMBOLS:
                 raise ValueError(f"unknown symbol: {symbol!r}")
             copied_row.append(symbol)
         copied.append(copied_row)
@@ -37,7 +51,7 @@ def detect_wins(
     if horizontal:
         for row_index in range(3):
             food = grid[row_index][0]
-            if food == grid[row_index][1] == grid[row_index][2]:
+            if is_food(food) and food == grid[row_index][1] == grid[row_index][2]:
                 wins.append(
                     {
                         "kind": "row",
@@ -49,7 +63,7 @@ def detect_wins(
     if vertical:
         for col_index in range(3):
             food = grid[0][col_index]
-            if food == grid[1][col_index] == grid[2][col_index]:
+            if is_food(food) and food == grid[1][col_index] == grid[2][col_index]:
                 wins.append(
                     {
                         "kind": "col",
@@ -60,7 +74,7 @@ def detect_wins(
                 )
     if diagonal:
         main = grid[0][0]
-        if main == grid[1][1] == grid[2][2]:
+        if is_food(main) and main == grid[1][1] == grid[2][2]:
             wins.append(
                 {
                     "kind": "diag",
@@ -70,7 +84,7 @@ def detect_wins(
                 }
             )
         anti = grid[0][2]
-        if anti == grid[1][1] == grid[2][0]:
+        if is_food(anti) and anti == grid[1][1] == grid[2][0]:
             wins.append(
                 {
                     "kind": "diag",
@@ -90,7 +104,7 @@ def is_payable(
     diagonal: bool = False,
 ) -> bool:
     """True if every symbol is in stock and there are servings for every winning line."""
-    if any(stock.get(symbol, 0) <= 0 for row in grid for symbol in row):
+    if any(symbol != BLANK and stock.get(symbol, 0) <= 0 for row in grid for symbol in row):
         return False
     owed = Counter(
         win["food"]
@@ -142,8 +156,16 @@ def _place_winning_line(
             grid[i][2 - i] = food
 
 
+def _other_symbol(foods: Sequence[str], food: str) -> str:
+    for symbol in reel_symbols(foods):
+        if symbol != food:
+            return symbol
+    return BLANK
+
+
 def _fallback_win(foods: Sequence[str], vertical: bool, horizontal: bool, diagonal: bool) -> Grid:
-    food, other = foods[:2]
+    food = foods[0]
+    other = _other_symbol(foods, food)
     if horizontal:
         return [
             [food, food, food],
@@ -164,7 +186,8 @@ def _fallback_win(foods: Sequence[str], vertical: bool, horizontal: bool, diagon
 
 
 def _fallback_lose(foods: Sequence[str]) -> Grid:
-    a, b = foods[0], foods[1]
+    a = foods[0]
+    b = _other_symbol(foods, a)
     return [
         [a, a, b],
         [b, a, a],
@@ -189,27 +212,30 @@ def generate_grid(
 
     With stock (servings left per food), empty foods never appear and a win
     never owes more servings of a food than are left.
+
+    One food in stock puts blank on the reels so win_rate can still produce a loss.
     """
     rng = rng if rng is not None else random.Random()
     if stock is not None:
         foods = [food for food in foods if stock.get(food, 0) > 0]
     food_list = tuple(foods)
-    if len(food_list) < 2:
-        raise ValueError("need at least 2 foods in stock to fill a grid")
+    if len(food_list) < 1:
+        raise ValueError("need at least 1 food in stock to fill a grid")
+    symbols = reel_symbols(food_list)
     rate = max(0.0, min(100.0, float(win_rate)))
     should_win = rate >= 100.0 or (rate > 0.0 and rng.random() * 100.0 < rate)
     rules = {"vertical": vertical, "horizontal": horizontal, "diagonal": diagonal}
 
     if should_win:
         for _ in range(1000):
-            grid = _fill_random(rng, food_list)
+            grid = _fill_random(rng, symbols)
             _place_winning_line(grid, rng, food_list, **rules)
             if detect_wins(grid, **rules) and (stock is None or is_payable(grid, stock, **rules)):
                 return grid
         return _fallback_win(food_list, vertical, horizontal, diagonal)
 
     for _ in range(10000):
-        grid = _fill_random(rng, food_list)
+        grid = _fill_random(rng, symbols)
         if not detect_wins(grid, **rules):
             return grid
     return _fallback_lose(food_list)

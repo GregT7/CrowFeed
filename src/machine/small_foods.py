@@ -171,5 +171,28 @@ _DRAWERS = {
 }
 
 
+def _blank() -> Image.Image:
+    image = Image.new("RGBA", (SIZE + 2, SIZE + 2), (0, 0, 0, 0))
+    pixels = image.load()
+    dark = (28, 22, 20, 255)
+    rim = (168, 112, 36, 255)
+    dash = (92, 70, 42, 255)
+    white = (255, 255, 255, 255)
+    for y in range(2, 20):
+        for x in range(2, 20):
+            edge = x in (2, 19) or y in (2, 19)
+            pixels[x + 1, y + 1] = white if edge else dark
+    for y in range(4, 18):
+        for x in range(4, 18):
+            if x in (4, 17) or y in (4, 17):
+                pixels[x + 1, y + 1] = rim
+    for x in range(8, 14):
+        pixels[x + 1, 11] = dash
+        pixels[x + 1, 12] = dash
+    return image
+
+
 def draw_small_food(food: str) -> Image.Image:
+    if food == "blank":
+        return _blank()
     return _DRAWERS[food]()

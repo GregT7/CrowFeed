@@ -9,7 +9,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 0. `python test/00_structure.py` — slot rules, live view, Pi devices and mocks stay separate
 1. `python test/01_config.py` — load and edit `win_rate` and `total_reward_cutoff`
 2. `python test/02_slot_engine.py` — row/column wins, diagonal lose, multi-line, win_rate 0/100
-3. `python test/03_stock.py` — servings per food, empty foods dropped, stop below two foods, cutoff stop
+3. `python test/03_stock.py` — servings per food, empty foods dropped, stop when no foods remain, cutoff stop
 4. `python test/04_round.py` — idle lock, busy press, stopped press, win/lose rounds
 5. `python test/05_event_log.py` — JSONL fields for rounds and locked/stopped presses
 6. `python test/06_display.py` — idle/spin/win/lose/out-of-food frames and win rectangles

@@ -102,8 +102,8 @@ def normalize_settings(payload, current: dict | None = None) -> dict:
         if name not in chosen:
             chosen.append(name)
     chosen = [food for food in KNOWN_FOODS if food in chosen]
-    if len(chosen) < 2:
-        raise ValueError("pick at least two foods")
+    if len(chosen) < 1:
+        raise ValueError("pick at least one food")
 
     vertical = _as_bool(merged["win_vertical"], "win_vertical")
     horizontal = _as_bool(merged["win_horizontal"], "win_horizontal")

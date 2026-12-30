@@ -9,7 +9,7 @@ from typing import Optional
 from slot_game import timeline
 from slot_game.reels import spin_tick_times
 from slot_game.sounds import cue_seconds
-from slot_game.slot import detect_wins, force_grid, generate_grid, is_payable
+from slot_game.slot import BLANK, detect_wins, force_grid, generate_grid, is_payable, reel_symbols
 from slot_game.stock import Stock
 from slot_game.timeline import MAX_ROLL_COINS
 
@@ -238,7 +238,8 @@ class RoundController:
         self.last_winning_lines = list(saved.get("last_winning_lines") or [])
         self.last_foods_dispensed = list(saved.get("last_foods_dispensed") or [])
         grid = force_grid(saved["grid"]) if saved.get("grid") else None
-        if grid is not None and all(food in self.stock.foods for row in grid for food in row):
+        allowed = set(self.stock.foods) | {BLANK}
+        if grid is not None and all(food in allowed for row in grid for food in row):
             self.grid = grid
         elif not self.stock.is_stopped():
             self.grid = generate_grid(
@@ -424,7 +425,7 @@ class RoundController:
                 "spinning_columns": list(spinning),
                 "settled": False,
                 "stop_times_ms": stop_times_ms,
-                "foods": self.stock.available(),
+                "foods": reel_symbols(self.stock.available()),
             }
         )
         self._wait_and_poll(self.spin_ms)

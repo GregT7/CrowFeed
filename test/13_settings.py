@@ -209,7 +209,10 @@ def main() -> int:
             check("reject tiny display", status == 400, str(status))
 
             status, body = http_json(base + "/settings", method="PUT", payload={"foods": ["peanuts"]})
-            check("reject one food", status == 400, str(status))
+            check("allow one food", status == 200, str(body))
+            check("applied one food", body.get("foods") == ["peanuts"], str(body))
+            status, body = http_json(base + "/settings", method="PUT", payload={"foods": []})
+            check("reject no foods", status == 400, str(status))
 
             diag = [
                 ["peanuts", "blueberries", "grapes"],

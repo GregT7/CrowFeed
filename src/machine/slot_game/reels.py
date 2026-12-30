@@ -38,7 +38,8 @@ class ReelMotion:
         self.speed = self.travel / effective if effective else 0.0
         self.symbols = list(result)
         while len(self.symbols) < self.travel:
-            self.symbols.append(rng.choice([f for f in foods if f != self.symbols[-1]]))
+            choices = [f for f in foods if f != self.symbols[-1]] or list(foods) or ["blank"]
+            self.symbols.append(rng.choice(choices))
         self.symbols.extend(start)
 
     @staticmethod

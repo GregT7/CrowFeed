@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from config import REPO_ROOT
-from slot_game.slot import FOODS
+from slot_game.slot import FOODS, REEL_SYMBOLS
 
 AUDIO_CUES = ("spin", "column_stop", "win", "lose", "drop", "busy", "out_of_food", "start", "count", "end")
 
@@ -13,8 +13,8 @@ ASSETS_DIR = REPO_ROOT / "assets"
 
 
 def food_path(food: str) -> Path:
-    if food not in FOODS:
-        raise ValueError(f"Unknown food symbol: {food!r}. Expected one of {FOODS}.")
+    if food not in REEL_SYMBOLS:
+        raise ValueError(f"Unknown food symbol: {food!r}. Expected one of {REEL_SYMBOLS}.")
     return ASSETS_DIR / "foods" / f"{food}.png"
 
 
@@ -41,8 +41,8 @@ def cue_path(cue: str) -> Path:
 
 
 def missing_asset_paths() -> list[Path]:
-    paths = [food_path(food) for food in FOODS]
-    paths.extend(small_food_path(food) for food in FOODS)
+    paths = [food_path(food) for food in REEL_SYMBOLS]
+    paths.extend(small_food_path(food) for food in REEL_SYMBOLS)
     paths.extend([win_outline_path(), lose_path(), out_of_food_path()])
     paths.extend(cue_path(cue) for cue in AUDIO_CUES)
     return [path for path in paths if not path.is_file()]

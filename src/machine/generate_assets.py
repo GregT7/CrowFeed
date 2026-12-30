@@ -67,11 +67,22 @@ def draw_mealworms() -> Image.Image:
     return draw_big_food("mealworms")
 
 
+def draw_blank() -> Image.Image:
+    """Empty reel cell. It is not a hopper food and is never dispensed."""
+    image, draw = _new_symbol()
+    draw.rounded_rectangle((36, 36, 219, 219), radius=28, fill=(28, 22, 20, 255), outline=(168, 112, 36, 255), width=14)
+    draw.rounded_rectangle((64, 64, 191, 191), radius=16, outline=(92, 64, 32, 255), width=8)
+    draw.rectangle((92, 120, 164, 136), fill=(92, 70, 42, 255))
+    image = _pixelated(image, 8)
+    return white_outline(image, 6)
+
+
 FOOD_DRAWERS = {
     "peanuts": draw_peanuts,
     "blueberries": draw_blueberries,
     "grapes": draw_grapes,
     "mealworms": draw_mealworms,
+    "blank": draw_blank,
 }
 
 

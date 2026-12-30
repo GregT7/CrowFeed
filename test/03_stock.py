@@ -46,7 +46,10 @@ def main() -> int:
     stock.apply_dispense("grapes")
     check("two foods left keeps playing", stock.can_start_round())
     stock.apply_dispense("mealworms")
-    check("one food left stops", stock.is_stopped())
+    check("one food left keeps playing", stock.can_start_round())
+    check("one food still available", stock.available() == ("blueberries",), str(stock.available()))
+    stock.apply_dispense("blueberries")
+    check("no foods left stops", stock.is_stopped())
 
     stock = Stock(starting_stock=5, cutoff=2)
     stock.apply_dispense("grapes")

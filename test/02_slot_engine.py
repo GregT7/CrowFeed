@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 
-from slot_game.slot import FOODS, detect_wins, force_grid, generate_grid, is_payable  # noqa: E402
+from slot_game.slot import BLANK, FOODS, detect_wins, force_grid, generate_grid, is_payable  # noqa: E402
 
 
 def _grid(rows):
@@ -159,6 +159,50 @@ def main() -> int:
         ]
     )
     check("force_grid copy", forced[0] == ["grapes", "grapes", "grapes"])
+
+    blanks = _grid(
+        [
+            [BLANK, BLANK, BLANK],
+            ["peanuts", BLANK, "peanuts"],
+            [BLANK, "peanuts", BLANK],
+        ]
+    )
+    check("three blanks never win", detect_wins(blanks) == [], str(detect_wins(blanks)))
+    mixed = _grid(
+        [
+            ["peanuts", "peanuts", BLANK],
+            [BLANK, "peanuts", "peanuts"],
+            ["peanuts", BLANK, "peanuts"],
+        ]
+    )
+    check("a line with a blank never wins", detect_wins(mixed) == [], str(detect_wins(mixed)))
+
+    rng = random.Random(46)
+    peanuts = ("peanuts",)
+    stock = {"peanuts": 4}
+    wins = losses = 0
+    blank_seen = False
+    for rate, expect_win in ((100, True), (0, False)):
+        for _ in range(40):
+            grid = generate_grid(rate, rng=rng, foods=peanuts, stock=stock)
+            check("peanuts-only stays payable", is_payable(grid, stock), str(grid))
+            symbols = {symbol for row in grid for symbol in row}
+            check("peanuts-only uses peanuts or blank", symbols <= {"peanuts", BLANK}, str(grid))
+            blank_seen = blank_seen or BLANK in symbols
+            won = bool(detect_wins(grid))
+            if expect_win:
+                wins += int(won)
+            else:
+                losses += int(not won)
+    check("peanuts-only win_rate 100 always wins", wins == 40, f"wins={wins}")
+    check("peanuts-only win_rate 0 never wins", losses == 40, f"losses={losses}")
+    check("peanuts-only grids include blank", blank_seen)
+
+    rng = random.Random(47)
+    sample = 200
+    hits = sum(1 for _ in range(sample) if detect_wins(generate_grid(25, rng=rng, foods=peanuts)))
+    ratio = hits / sample
+    check("peanuts-only win_rate 25 roughly 25%", 0.12 <= ratio <= 0.40, f"ratio={ratio:.3f}")
 
     if failures:
         print("FAIL")

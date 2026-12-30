@@ -361,8 +361,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         setState(() => _error = 'Win Rate must be from 0 to 100.');
         return;
       }
-      if (current.foods.length < 2) {
-        setState(() => _error = 'Pick at least two foods.');
+      if (current.foods.isEmpty) {
+        setState(() => _error = 'Pick at least one food.');
         return;
       }
       if (!current.winVertical &&

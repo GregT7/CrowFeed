@@ -20,7 +20,7 @@ class SettingHelp {
     'foods',
     'Foods',
     'The foods that appear on the reels and can be dispensed. '
-        'Pick at least two.',
+        'Pick at least one. With one food, blanks fill the other reel cells.',
   );
   static const winningRules = SettingHelp(
     'winning_rules',

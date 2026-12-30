@@ -27,8 +27,8 @@ class Stock:
     def can_start_round(self) -> bool:
         if self.total_rewards >= self.cutoff:
             return False
-        # With a single food every line would match, so no spin could ever lose.
-        return len(self.available()) >= 2
+        # One remaining food can still play; blanks keep a loss possible.
+        return len(self.available()) >= 1
 
     def apply_dispense(self, food: str) -> None:
         """Decrement one serving after a successful dispense."""

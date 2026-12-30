@@ -18,7 +18,7 @@ from assets import (
     win_outline_path,
 )
 from slot_game import timeline
-from slot_game.slot import FOODS
+from slot_game.slot import BLANK, FOODS, REEL_SYMBOLS
 from slot_game.timeline import MAX_ROLL_COINS
 
 DISPLAY_WIDTH = 1024
@@ -78,7 +78,7 @@ def as_grid(grid) -> list[list[str]]:
         copied = []
         for symbol in row:
             name = str(symbol)
-            copied.append(name if name in FOODS else FOODS[0])
+            copied.append(name if name in REEL_SYMBOLS else FOODS[0])
         out.append(copied)
     return out
 
@@ -238,7 +238,7 @@ class SlotRenderer:
     def _load_images(self) -> None:
         pygame = self.pygame
         size = min(self.cell_w, self.cell_h) - 18
-        for food in FOODS:
+        for food in REEL_SYMBOLS:
             image = pygame.image.load(str(food_path(food))).convert_alpha()
             self._images[food] = pygame.transform.scale(image, (size, size))
         outline = pygame.image.load(str(win_outline_path())).convert_alpha()
@@ -250,7 +250,7 @@ class SlotRenderer:
         self._drum_size = size
         self._drum_images = {}
         self._art = {}
-        for food in FOODS:
+        for food in REEL_SYMBOLS:
             art = pygame.image.load(str(food_path(food))).convert_alpha()
             self._art[food] = art
             # Prescale every squash height so spinning never scales mid-frame.

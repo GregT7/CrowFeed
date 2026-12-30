@@ -7,7 +7,7 @@ import time
 
 from slot_game.reels import ReelMotion
 from slot_game.renderer import as_grid, parse_spin_frame
-from slot_game.slot import FOODS
+from slot_game.slot import FOODS, reel_symbols
 
 
 class SpinAnimator:
@@ -36,7 +36,7 @@ class SpinAnimator:
             return
         state = frame_state if isinstance(frame_state, dict) else {}
         stops = state.get("stop_times_ms") or self.DEFAULT_STOP_TIMES_MS
-        foods = state.get("foods") or FOODS
+        foods = reel_symbols(state.get("foods") or FOODS)
         grid = parsed["grid"]
         before = as_grid(self.display.renderer.last_grid)
         with self._lock:
