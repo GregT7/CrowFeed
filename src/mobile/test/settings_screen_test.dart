@@ -103,7 +103,13 @@ void main() {
     await open(tester);
     final popup = find.byKey(const Key('setting-help'));
     final all = [
+      SettingHelp.mode,
       SettingHelp.winRate,
+      SettingHelp.buttonAction,
+      SettingHelp.payFood,
+      SettingHelp.playStart,
+      SettingHelp.playCount,
+      SettingHelp.playEnd,
       SettingHelp.foods,
       SettingHelp.winningRules,
       SettingHelp.horizontal,
@@ -112,6 +118,7 @@ void main() {
       SettingHelp.rewardCutoff,
       SettingHelp.rollLimit,
       ...SettingHelp.options.values,
+      ...SettingHelp.sounds.values,
       SettingHelp.mute,
       SettingHelp.resolution,
       SettingHelp.defaultView,
@@ -195,6 +202,58 @@ void main() {
     expect(find.text('Settings saved.'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
     expect(find.text('Settings saved.'), findsNothing);
+  });
+
+  testWidgets('a preset fills the form and a later edit shows Custom', (
+    tester,
+  ) async {
+    await open(tester);
+    expect(find.text('Custom'), findsWidgets);
+    await press(tester, find.text('Custom').first);
+    await tester.tap(find.text('Button Pay').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Button Pay'), findsWidgets);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('input-Win Rate')))
+          .controller!
+          .text,
+      '100',
+    );
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('input-spin_ms')))
+          .controller!
+          .text,
+      '0',
+    );
+    expect(
+      tester.widget<PixelToggle>(find.byKey(const Key('food-peanuts'))).on,
+      isTrue,
+    );
+    expect(
+      tester.widget<PixelToggle>(find.byKey(const Key('food-grapes'))).on,
+      isFalse,
+    );
+    expect(
+      tester.widget<Checkbox>(find.byKey(const Key('sound_lose'))).value,
+      isFalse,
+    );
+    expect(
+      tester.widget<Checkbox>(find.byKey(const Key('sound_busy'))).value,
+      isTrue,
+    );
+    expect(canSave(tester), isTrue);
+
+    await press(tester, find.byKey(const Key('sound_lose')));
+    expect(find.text('Custom'), findsWidgets);
+    await press(tester, find.text('Save'));
+    expect(saves.single.foods, ['peanuts']);
+    expect(saves.single.winRate, 100);
+    expect(saves.single.machine['spin_ms'], 0);
+    expect(saves.single.buttonAction, 'pay');
+    expect(saves.single.sounds['sound_lose'], isTrue);
+    expect(saves.single.mode, 'custom');
   });
 
   testWidgets('one food can stay selected and saved', (tester) async {

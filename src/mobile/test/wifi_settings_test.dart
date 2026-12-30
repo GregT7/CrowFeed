@@ -125,7 +125,9 @@ void main() {
     final view = find.text('Game Display');
     await tester.ensureVisible(view);
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -160));
+    await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -280));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(view);
     await tester.pumpAndSettle();
     await tester.tap(view);
     await tester.pumpAndSettle();
@@ -182,7 +184,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('Spin Time (s) must be from 0.5 to 30.'), findsOne);
+    expect(find.text('Spin Time (s) must be from 0 to 30.'), findsOne);
     expect(saved, isNull);
 
     await tester.enterText(spin, '4');

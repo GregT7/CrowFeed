@@ -15,6 +15,7 @@ import '../terminal/terminal_screen.dart';
 import '../theme.dart';
 import 'machine_settings.dart';
 import 'operator_store.dart';
+import 'presets.dart';
 import 'setting_help.dart';
 import 'winning_rules.dart';
 
@@ -114,7 +115,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _typed() {
-    if (mounted && _modified != _wasModified) setState(() {});
+    if (mounted) setState(() {});
   }
 
   Future<void> _loadPhone() async {
@@ -179,8 +180,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         now.winVertical != saved.winVertical ||
         now.winDiagonal != saved.winDiagonal ||
         now.mute != saved.mute ||
+        now.buttonAction != saved.buttonAction ||
+        now.payFood != saved.payFood ||
+        now.playStart != saved.playStart ||
+        now.playCount != saved.playCount ||
+        now.playEnd != saved.playEnd ||
         now.foods.length != saved.foods.length ||
-        !now.foods.every(saved.foods.contains)) {
+        !now.foods.every(saved.foods.contains) ||
+        soundFlags.any((key) => now.sounds[key] != saved.sounds[key])) {
       return true;
     }
     for (final option in machineOptions) {
@@ -283,10 +290,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final value = settings.machine[option.key];
       if (value != null) _options[option.key]!.text = option.format(value);
     }
+    _settings = _savedSettings = settings.copyWith(
+      mode: matchMode(_withForm(settings)),
+    );
     setState(() {
       _loading = false;
       _error = null;
     });
+  }
+
+  MachineSettings _withForm(MachineSettings current) {
+    final machine = Map<String, int>.from(current.machine);
+    for (final option in machineOptions) {
+      final parsed = option.parse(_options[option.key]!.text);
+      if (parsed != null) machine[option.key] = parsed;
+    }
+    return current.copyWith(
+      winRate: int.tryParse(_winRate.text.trim()) ?? current.winRate,
+      totalRewardCutoff:
+          int.tryParse(_cutoff.text.trim()) ?? current.totalRewardCutoff,
+      rollLimit: int.tryParse(_rolls.text.trim()) ?? current.rollLimit,
+      machine: machine,
+    );
+  }
+
+  void _applyPreset(String mode) {
+    final current = _settings;
+    if (current == null || mode == 'custom' || _saving) return;
+    final next = applyPreset(current, mode);
+    _winRate.text = '${next.winRate.round()}';
+    _cutoff.text = '${next.totalRewardCutoff}';
+    _rolls.text = '${next.rollLimit}';
+    for (final option in timingOptions) {
+      final value = next.machine[option.key];
+      if (value != null) _options[option.key]!.text = option.format(value);
+    }
+    setState(() => _settings = next);
+  }
+
+  void _edit(MachineSettings next) {
+    setState(() => _settings = next.copyWith(mode: matchMode(next)));
   }
 
   int _cutoffMax(MachineSettings settings) {
@@ -403,6 +446,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         rollLimit: rolls,
         machine: options,
       );
+      next = next.copyWith(mode: matchMode(next));
       final stock = _stock;
       if (stock != null) {
         for (final food in knownFoods) {
@@ -554,17 +598,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             : current.foods.contains(known))
           known,
     ];
-    setState(() => _settings = current.copyWith(foods: foods));
+    _edit(current.copyWith(foods: foods));
   }
 
   void _toggleRule(WinRule rule, bool on) {
     final current = _settings!;
-    setState(() {
-      _settings = switch (rule) {
-        WinRule.horizontal => current.copyWith(winHorizontal: on),
-        WinRule.vertical => current.copyWith(winVertical: on),
-        WinRule.diagonal => current.copyWith(winDiagonal: on),
-      };
+    _edit(switch (rule) {
+      WinRule.horizontal => current.copyWith(winHorizontal: on),
+      WinRule.vertical => current.copyWith(winVertical: on),
+      WinRule.diagonal => current.copyWith(winDiagonal: on),
     });
   }
 
@@ -694,12 +736,100 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return [
       PixelPanel(
         title: 'Game',
-        child: _slider(
-          help: SettingHelp.winRate,
-          controller: _winRate,
-          min: 0,
-          max: 100,
-          onChanged: (value) => _settings = _settings!.copyWith(winRate: value),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SettingLabel(SettingHelp.mode, text: 'Preset'),
+            const SizedBox(height: 4),
+            DropdownButtonFormField<String>(
+              key: ValueKey('preset:${matchMode(_withForm(settings))}'),
+              icon: const PixelIcon(Icons.arrow_drop_down),
+              borderRadius: BorderRadius.zero,
+              initialValue: matchMode(_withForm(settings)),
+              isExpanded: true,
+              items: [
+                for (final name in presetNames)
+                  DropdownMenuItem(value: name, child: Text(presetLabel(name))),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (mode) {
+                      if (mode == null) return;
+                      _applyPreset(mode);
+                    },
+            ),
+            const SizedBox(height: 12),
+            _slider(
+              help: SettingHelp.winRate,
+              controller: _winRate,
+              min: 0,
+              max: 100,
+              onChanged: (value) =>
+                  _settings = _settings!.copyWith(winRate: value),
+            ),
+            const SizedBox(height: 12),
+            const SettingLabel(SettingHelp.buttonAction),
+            const SizedBox(height: 4),
+            DropdownButtonFormField<String>(
+              key: ValueKey('button-action:${settings.buttonAction}'),
+              icon: const PixelIcon(Icons.arrow_drop_down),
+              borderRadius: BorderRadius.zero,
+              initialValue: settings.buttonAction,
+              isExpanded: true,
+              items: [
+                for (final action in buttonActions)
+                  DropdownMenuItem(
+                    value: action,
+                    child: Text(titleCase(action)),
+                  ),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (action) {
+                      if (action == null) return;
+                      _edit(_settings!.copyWith(buttonAction: action));
+                    },
+            ),
+            const SizedBox(height: 12),
+            const SettingLabel(SettingHelp.payFood),
+            const SizedBox(height: 4),
+            DropdownButtonFormField<String>(
+              key: ValueKey('pay-food:${settings.payFood}'),
+              icon: const PixelIcon(Icons.arrow_drop_down),
+              borderRadius: BorderRadius.zero,
+              initialValue: settings.payFood,
+              isExpanded: true,
+              items: [
+                for (final food in knownFoods)
+                  DropdownMenuItem(value: food, child: Text(titleCase(food))),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (food) {
+                      if (food == null) return;
+                      _edit(_settings!.copyWith(payFood: food));
+                    },
+            ),
+            const SizedBox(height: 8),
+            _checkbox(
+              key: const Key('play-start'),
+              help: SettingHelp.playStart,
+              value: settings.playStart,
+              onChanged: (on) => _edit(_settings!.copyWith(playStart: on)),
+            ),
+            _checkbox(
+              key: const Key('play-count'),
+              help: SettingHelp.playCount,
+              value: settings.playCount,
+              onChanged: (on) => _edit(_settings!.copyWith(playCount: on)),
+            ),
+            _checkbox(
+              key: const Key('play-end'),
+              help: SettingHelp.playEnd,
+              value: settings.playEnd,
+              onChanged: (on) => _edit(_settings!.copyWith(playEnd: on)),
+            ),
+          ],
         ),
       ),
       PixelPanel(
@@ -767,7 +897,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               min: 1,
               max: _cutoffMax(settings),
               onChanged: (value) =>
-                  _settings = _settings!.copyWith(totalRewardCutoff: value),
+                  _edit(_settings!.copyWith(totalRewardCutoff: value)),
             ),
             const SizedBox(height: 12),
             _slider(
@@ -776,7 +906,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               min: 1,
               max: _rollsMax(settings),
               onChanged: (value) =>
-                  _settings = _settings!.copyWith(rollLimit: value),
+                  _edit(_settings!.copyWith(rollLimit: value)),
             ),
             if (_stock != null) ...[
               const Divider(height: 28),
@@ -824,6 +954,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
           title: 'Timing',
           child: Column(children: _optionFields(settings, timingOptions)),
         ),
+      PixelPanel(
+        title: 'Sounds',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final key in soundFlags)
+              _checkbox(
+                key: Key(key),
+                help: SettingHelp.sounds[key]!,
+                value: settings.sounds[key] ?? true,
+                onChanged: (on) => _edit(
+                  _settings!.copyWith(sounds: {..._settings!.sounds, key: on}),
+                ),
+              ),
+          ],
+        ),
+      ),
       if (settings.mute != null ||
           startupOptions.any((o) => settings.machine.containsKey(o.key)))
         PixelPanel(

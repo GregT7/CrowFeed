@@ -38,6 +38,90 @@ SETTINGS_KEYS = (
     *SOUND_FLAGS,
 )
 
+# Game fields a named preset fills. Display, debounce, mute, and winning
+# rules stay as the operator last saved them.
+GAME_DEFAULTS = {
+    "win_rate": 75,
+    "total_reward_cutoff": 40,
+    "roll_limit": 10,
+    "spin_ms": 7000,
+    "column_stop_gap_ms": 2000,
+    "result_pause_ms": 2000,
+    "win_highlight_ms": 6000,
+    "win_popup_ms": 10000,
+    "pay_food": "peanuts",
+}
+SHORT_SLOT_TIMINGS = {
+    "spin_ms": 2500,
+    "column_stop_gap_ms": 700,
+    "result_pause_ms": 700,
+    "win_highlight_ms": 2000,
+    "win_popup_ms": 3000,
+}
+PRESET_NAMES = ("tray", "button_pay", "short_slot", "full")
+MAPPED_KEYS = (
+    "button_action",
+    "foods",
+    "pay_food",
+    "win_rate",
+    "spin_ms",
+    "column_stop_gap_ms",
+    "result_pause_ms",
+    "win_highlight_ms",
+    "win_popup_ms",
+    "roll_limit",
+    "total_reward_cutoff",
+    *PLAY_FLAGS,
+    *SOUND_FLAGS,
+)
+
+
+def _sounds(*on: str) -> dict:
+    enabled = set(on)
+    return {key: key in enabled for key in SOUND_FLAGS}
+
+
+PRESET_MAPS = {
+    "tray": {
+        **GAME_DEFAULTS,
+        "button_action": "none",
+        "foods": ["peanuts"],
+        **{key: False for key in PLAY_FLAGS},
+        **_sounds("sound_drop", "sound_out_of_food"),
+    },
+    "button_pay": {
+        **GAME_DEFAULTS,
+        "button_action": "pay",
+        "foods": ["peanuts"],
+        "win_rate": 100,
+        "spin_ms": 0,
+        **{key: False for key in PLAY_FLAGS},
+        **_sounds("sound_drop", "sound_busy", "sound_out_of_food"),
+    },
+    "short_slot": {
+        **GAME_DEFAULTS,
+        **SHORT_SLOT_TIMINGS,
+        "button_action": "slot",
+        "foods": ["peanuts"],
+        "win_rate": 100,
+        **{key: False for key in PLAY_FLAGS},
+        **_sounds(
+            "sound_spin",
+            "sound_column_stop",
+            "sound_win",
+            "sound_drop",
+            "sound_busy",
+            "sound_out_of_food",
+        ),
+    },
+    "full": {
+        **GAME_DEFAULTS,
+        "button_action": "slot",
+        **{key: True for key in PLAY_FLAGS},
+        **{key: True for key in SOUND_FLAGS},
+    },
+}
+
 # Machine settings the app can also change: key -> (default, lowest, highest).
 MACHINE_SETTINGS = {
     "starting_stock": (10, 1, 1000),
@@ -79,7 +163,7 @@ def save_config(data: dict, path=None) -> None:
 def operator_settings(config: dict) -> dict:
     """The settings the phone app reads and writes."""
     foods = config.get("foods") or list(KNOWN_FOODS)
-    return {
+    settings = {
         "win_rate": _as_number(config.get("win_rate", 75)),
         "foods": [food for food in KNOWN_FOODS if food in foods],
         "win_vertical": bool(config.get("win_vertical", True)),
@@ -94,6 +178,8 @@ def operator_settings(config: dict) -> dict:
         **{key: int(config.get(key, default)) for key, (default, _, _) in MACHINE_SETTINGS.items()},
         "mute": bool(config.get("mute", False)),
     }
+    settings["mode"] = match_mode(settings)
+    return settings
 
 
 def normalize_settings(payload, current: dict | None = None) -> dict:
@@ -154,7 +240,7 @@ def normalize_settings(payload, current: dict | None = None) -> dict:
     for key in (*PLAY_FLAGS, *SOUND_FLAGS):
         flags[key] = _as_bool(merged.get(key, True), key)
 
-    return {
+    saved = {
         "win_rate": _as_number(win_rate),
         "foods": chosen,
         "win_vertical": vertical,
@@ -168,6 +254,8 @@ def normalize_settings(payload, current: dict | None = None) -> dict:
         **{key: _machine_setting(key, payload, base) for key in MACHINE_SETTINGS},
         "mute": _as_bool(payload.get("mute", base["mute"]), "mute"),
     }
+    saved["mode"] = match_mode(saved)
+    return saved
 
 
 def _machine_setting(key: str, payload: dict, base: dict) -> int:
@@ -195,3 +283,53 @@ def _as_bool(value, name: str) -> bool:
     if isinstance(value, bool):
         return value
     raise ValueError(f"{name} must be true or false")
+
+
+def match_mode(settings: dict) -> str:
+    """Name the preset this snapshot still matches, or custom."""
+    for name in ("tray", "button_pay", "short_slot"):
+        if _preset_matches(settings, PRESET_MAPS[name], ignore_foods=False):
+            return name
+    if _preset_matches(settings, PRESET_MAPS["full"], ignore_foods=True):
+        return "full"
+    return "custom"
+
+
+def apply_preset(settings: dict, mode: str) -> dict:
+    """Fill mapped fields from a named preset. Full keeps the saved foods."""
+    if mode not in PRESET_MAPS:
+        raise ValueError(f"unknown preset: {mode}")
+    filled = dict(settings)
+    mapped = PRESET_MAPS[mode]
+    for key, value in mapped.items():
+        if key == "foods":
+            filled[key] = list(value)
+        else:
+            filled[key] = value
+    if mode == "full":
+        filled["foods"] = list(settings.get("foods") or list(KNOWN_FOODS))
+    filled["mode"] = mode if match_mode(filled) == mode else match_mode(filled)
+    return filled
+
+
+def _preset_matches(settings: dict, preset: dict, ignore_foods: bool) -> bool:
+    for key in MAPPED_KEYS:
+        if ignore_foods and key == "foods":
+            continue
+        if key not in preset:
+            continue
+        left = settings.get(key)
+        right = preset[key]
+        if key == "foods":
+            left = [food for food in KNOWN_FOODS if food in (left or [])]
+            right = [food for food in KNOWN_FOODS if food in right]
+        elif key == "win_rate":
+            try:
+                if float(left) != float(right):
+                    return False
+            except (TypeError, ValueError):
+                return False
+            continue
+        if left != right:
+            return False
+    return True

@@ -15,6 +15,7 @@ from config import (
     DEFAULT_CONFIG_PATH,
     REPO_ROOT,
     load_config,
+    match_mode,
     normalize_settings,
     operator_settings,
     save_config,
@@ -325,8 +326,7 @@ class CrowFeedApp:
             settings.update(self.controller.current_settings())
         if self.hardware is not None:
             settings["mute"] = bool(getattr(self.hardware.audio, "muted", settings["mute"]))
-        if "mode" in self.config:
-            settings["mode"] = self.config["mode"]
+        settings["mode"] = match_mode(settings)
         return settings
 
     def get_settings(self) -> dict:

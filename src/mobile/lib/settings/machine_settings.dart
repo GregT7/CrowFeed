@@ -4,6 +4,21 @@ import 'dart:io';
 /// Foods the machine can put on the reels.
 const knownFoods = ['peanuts', 'blueberries', 'grapes', 'mealworms'];
 
+const buttonActions = ['none', 'pay', 'slot'];
+
+const soundFlagKeys = [
+  'sound_start',
+  'sound_count',
+  'sound_spin',
+  'sound_column_stop',
+  'sound_win',
+  'sound_lose',
+  'sound_drop',
+  'sound_busy',
+  'sound_out_of_food',
+  'sound_end',
+];
+
 /// A numeric machine setting and the range the machine accepts.
 class MachineOption {
   const MachineOption(this.key, this.label, this.min, this.max);
@@ -80,6 +95,24 @@ class MachineSettings {
     required this.rollLimit,
     this.machine = const {},
     this.mute,
+    this.buttonAction = 'slot',
+    this.payFood = 'peanuts',
+    this.playStart = true,
+    this.playCount = true,
+    this.playEnd = true,
+    this.sounds = const {
+      'sound_start': true,
+      'sound_count': true,
+      'sound_spin': true,
+      'sound_column_stop': true,
+      'sound_win': true,
+      'sound_lose': true,
+      'sound_drop': true,
+      'sound_busy': true,
+      'sound_out_of_food': true,
+      'sound_end': true,
+    },
+    this.mode = 'custom',
   });
 
   final num winRate;
@@ -93,6 +126,13 @@ class MachineSettings {
   /// Values for [machineOptions] that the machine reported.
   final Map<String, int> machine;
   final bool? mute;
+  final String buttonAction;
+  final String payFood;
+  final bool playStart;
+  final bool playCount;
+  final bool playEnd;
+  final Map<String, bool> sounds;
+  final String mode;
 
   factory MachineSettings.fromJson(Map<String, dynamic> json) {
     return MachineSettings(
@@ -109,6 +149,15 @@ class MachineSettings {
       winDiagonal: json['win_diagonal'] as bool,
       totalRewardCutoff: json['total_reward_cutoff'] as int,
       rollLimit: json['roll_limit'] as int,
+      buttonAction: json['button_action'] as String? ?? 'slot',
+      payFood: json['pay_food'] as String? ?? 'peanuts',
+      playStart: json['play_start'] as bool? ?? true,
+      playCount: json['play_count'] as bool? ?? true,
+      playEnd: json['play_end'] as bool? ?? true,
+      sounds: {
+        for (final key in soundFlagKeys) key: json[key] as bool? ?? true,
+      },
+      mode: json['mode'] as String? ?? 'custom',
     );
   }
 
@@ -120,8 +169,15 @@ class MachineSettings {
     'win_diagonal': winDiagonal,
     'total_reward_cutoff': totalRewardCutoff,
     'roll_limit': rollLimit,
+    'button_action': buttonAction,
+    'pay_food': payFood,
+    'play_start': playStart,
+    'play_count': playCount,
+    'play_end': playEnd,
+    ...sounds,
     ...machine,
     if (mute != null) 'mute': mute,
+    'mode': mode,
   };
 
   MachineSettings copyWith({
@@ -134,6 +190,13 @@ class MachineSettings {
     int? rollLimit,
     Map<String, int>? machine,
     bool? mute,
+    String? buttonAction,
+    String? payFood,
+    bool? playStart,
+    bool? playCount,
+    bool? playEnd,
+    Map<String, bool>? sounds,
+    String? mode,
   }) {
     return MachineSettings(
       machine: machine ?? this.machine,
@@ -145,6 +208,13 @@ class MachineSettings {
       winDiagonal: winDiagonal ?? this.winDiagonal,
       totalRewardCutoff: totalRewardCutoff ?? this.totalRewardCutoff,
       rollLimit: rollLimit ?? this.rollLimit,
+      buttonAction: buttonAction ?? this.buttonAction,
+      payFood: payFood ?? this.payFood,
+      playStart: playStart ?? this.playStart,
+      playCount: playCount ?? this.playCount,
+      playEnd: playEnd ?? this.playEnd,
+      sounds: sounds ?? this.sounds,
+      mode: mode ?? this.mode,
     );
   }
 }

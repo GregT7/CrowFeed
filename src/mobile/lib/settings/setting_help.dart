@@ -89,6 +89,91 @@ class SettingHelp {
     'The operator key used to open the SSH terminal on the machine. '
         'It stays on this phone.',
   );
+  static const mode = SettingHelp(
+    'mode',
+    'Preset',
+    'Fills the mapped settings for a training step. '
+        'You can still edit every field afterward. '
+        'A later edit shows Custom.',
+  );
+  static const buttonAction = SettingHelp(
+    'button_action',
+    'Button Action',
+    'What an idle arcade-button press does. '
+        'None ignores the press. Pay drops the pay food. Slot starts a spin.',
+  );
+  static const payFood = SettingHelp(
+    'pay_food',
+    'Pay Food',
+    'The food dropped when Button Action is Pay.',
+  );
+  static const playStart = SettingHelp(
+    'play_start',
+    'Play Start',
+    'Plays the boot intro when a session starts.',
+  );
+  static const playCount = SettingHelp(
+    'play_count',
+    'Play Count',
+    'Shows the remaining-roll count at the start of a session.',
+  );
+  static const playEnd = SettingHelp(
+    'play_end',
+    'Play End',
+    'Plays the session-end sequence when the game stops.',
+  );
+  static const sounds = {
+    'sound_start': SettingHelp(
+      'sound_start',
+      'Start Sound',
+      'Plays the start cue when Play Start is on.',
+    ),
+    'sound_count': SettingHelp(
+      'sound_count',
+      'Count Sound',
+      'Plays the count cue while remaining rolls are shown.',
+    ),
+    'sound_spin': SettingHelp(
+      'sound_spin',
+      'Spin Sound',
+      'Plays the reel spin cue.',
+    ),
+    'sound_column_stop': SettingHelp(
+      'sound_column_stop',
+      'Column Stop Sound',
+      'Plays each time a reel column stops.',
+    ),
+    'sound_win': SettingHelp(
+      'sound_win',
+      'Win Sound',
+      'Plays when a spin lands a winning line.',
+    ),
+    'sound_lose': SettingHelp(
+      'sound_lose',
+      'Lose Sound',
+      'Plays when a spin has no winning line.',
+    ),
+    'sound_drop': SettingHelp(
+      'sound_drop',
+      'Drop Sound',
+      'Plays when the machine drops food.',
+    ),
+    'sound_busy': SettingHelp(
+      'sound_busy',
+      'Busy Sound',
+      'Plays when the button is pressed during a round.',
+    ),
+    'sound_out_of_food': SettingHelp(
+      'sound_out_of_food',
+      'Out Of Food Sound',
+      'Plays when the chosen hopper is empty.',
+    ),
+    'sound_end': SettingHelp(
+      'sound_end',
+      'End Sound',
+      'Plays the end cue when Play End is on.',
+    ),
+  };
   static const restart = SettingHelp(
     'restart',
     'Restart Game After Saving',
