@@ -24,22 +24,22 @@ from slot_game.timeline import MAX_ROLL_COINS
 DISPLAY_WIDTH = 1024
 DISPLAY_HEIGHT = 600
 
-BG = (28, 14, 10)
-PANEL = (62, 32, 16)
-CELL_BG = (18, 14, 14)
-CELL_BORDER = (168, 112, 36)
-IDLE_ACCENT = (232, 188, 64)
-SPIN_ACCENT = (255, 214, 72)
-WIN_ACCENT = (255, 214, 48)
-LOSE_ACCENT = (196, 164, 112)
+BG = (16, 10, 8)
+PANEL = (36, 22, 14)
+CELL_BG = (14, 12, 12)
+CELL_BORDER = (92, 64, 28)
+IDLE_ACCENT = (168, 128, 42)
+SPIN_ACCENT = (186, 146, 48)
+WIN_ACCENT = (176, 132, 36)
+LOSE_ACCENT = (140, 112, 78)
 EMPTY_ACCENT = (230, 48, 48)
 LOSE_RED = (226, 24, 24)
 TEXT = (255, 244, 214)
-MUTED = (196, 164, 112)
-WOOD = (82, 44, 20)
-WOOD_DARK = (42, 22, 11)
-GOLD = (232, 188, 64)
-GOLD_LT = (255, 230, 140)
+MUTED = (168, 140, 96)
+WOOD = (46, 28, 16)
+WOOD_DARK = (22, 14, 10)
+GOLD = (156, 118, 40)
+GOLD_LT = (196, 162, 78)
 CREAM = (255, 244, 214)
 REEL_BG = (18, 14, 14)
 INK = (36, 22, 12)
@@ -47,12 +47,12 @@ GLASS = (255, 255, 255)
 
 # One (rectangle, lit cell) color pair per winning line, first line first.
 LINE_COLORS = (
-    ((196, 148, 18), (214, 176, 58)),  # gold
-    ((0, 92, 168), (64, 140, 196)),  # blue
-    ((255, 60, 150), (255, 180, 215)),  # pink
-    ((40, 200, 80), (170, 240, 180)),  # green
-    ((255, 130, 0), (255, 205, 150)),  # orange
-    ((150, 80, 255), (210, 185, 255)),  # purple
+    ((120, 86, 12), (92, 68, 22)),  # gold
+    ((0, 52, 96), (18, 48, 78)),  # blue
+    ((140, 28, 78), (78, 22, 48)),  # pink
+    ((18, 96, 40), (16, 62, 30)),  # green
+    ((140, 68, 0), (86, 42, 8)),  # orange
+    ((78, 36, 140), (48, 28, 82)),  # purple
 )
 
 # Reels are drawn as the front of a drum. The radius is in cell heights, picked
@@ -315,11 +315,10 @@ class SlotRenderer:
     def _draw_cabinet(self, accent) -> None:
         pygame = self.pygame
         self._fill(WOOD_DARK)
-        pygame.draw.rect(self.surface, WOOD, (10, 10, self.width - 20, self.height - 20))
-        pygame.draw.rect(self.surface, GOLD, (10, 10, self.width - 20, self.height - 20), width=6)
-        pygame.draw.rect(self.surface, GOLD_LT, (18, 18, self.width - 36, self.height - 36), width=2)
+        pygame.draw.rect(self.surface, WOOD, (6, 6, self.width - 12, self.height - 12))
+        pygame.draw.rect(self.surface, GOLD, (6, 6, self.width - 12, self.height - 12), width=3)
         pygame.draw.rect(self.surface, WOOD_DARK, (0, 0, self.width, self.header_h))
-        pygame.draw.rect(self.surface, accent, (0, self.header_h - 8, self.width, 8))
+        pygame.draw.rect(self.surface, accent, (0, self.header_h - 4, self.width, 4))
         # The bulbs look like small coins, so they give way to the roll counter.
         for i in range(16 if self.rolls is None else 0):
             x = 28 + i * 62
@@ -443,10 +442,10 @@ class SlotRenderer:
     def _draw_reel_frame(self, col: int, spinning: bool) -> None:
         pygame = self.pygame
         window = self._reel_window(col)
-        pygame.draw.rect(self.surface, WOOD_DARK, window.inflate(16, 16), width=3)
-        pygame.draw.rect(self.surface, GOLD, window.inflate(10, 10), width=5)
+        pygame.draw.rect(self.surface, WOOD_DARK, window.inflate(8, 8), width=2)
+        pygame.draw.rect(self.surface, GOLD, window.inflate(4, 4), width=2)
         if spinning:
-            pygame.draw.rect(self.surface, SPIN_ACCENT, window.inflate(10, 10), width=3)
+            pygame.draw.rect(self.surface, SPIN_ACCENT, window.inflate(4, 4), width=2)
 
     def _draw_resting_reels(self, grid: Sequence[Sequence[str]]) -> None:
         for col in range(3):
@@ -667,9 +666,9 @@ class SlotRenderer:
         boards.fill(WOOD_DARK)
         plank = 12
         for row, y in enumerate(range(0, h, plank)):
-            pygame.draw.rect(boards, (52, 28, 14), (0, y + 1, w, plank - 2))
-            pygame.draw.rect(boards, (64, 35, 18), (0, y + 1, w, 1))
-            pygame.draw.rect(boards, (46, 24, 12), (0, y + plank - 2, w, 1))
+            pygame.draw.rect(boards, (32, 20, 12), (0, y + 1, w, plank - 2))
+            pygame.draw.rect(boards, (40, 24, 14), (0, y + 1, w, 1))
+            pygame.draw.rect(boards, (26, 16, 10), (0, y + plank - 2, w, 1))
             # Grain and plank joints.
             for k in range(w // 24 + 1):
                 gx = (k * 24 + row * 11) % w
