@@ -13,6 +13,13 @@ void main() {
       'Wed 12/30/2026 11:32 PM',
     );
     expect(formatTimestamp('nope'), 'nope');
+    expect(formatClockTime(DateTime(2026, 12, 29, 9)), '12/29/2026 9:00 AM');
+    expect(
+      formatAgo('2026-12-29T09:00:00', DateTime(2026, 12, 29, 9, 10)),
+      '10 mins ago',
+    );
+    expect(formatBytes(2048), '2.0 KB');
+    expect(formatDuration(65), '1:05');
     expect(titleCase('session_start'), 'Session Start');
   });
 

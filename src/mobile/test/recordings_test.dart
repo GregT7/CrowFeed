@@ -246,8 +246,11 @@ void main() {
 
     expect(find.text('morning'), findsOneWidget);
     expect(find.textContaining('Start'), findsNothing);
+    expect(find.textContaining('Last Updated:'), findsOneWidget);
     expect(
-      find.textContaining(formatTimestamp('2026-01-01T00:00:00+00:00')),
+      find.textContaining(
+        'Created: ${formatClockTimestamp('2026-01-01T00:00:00+00:00')}',
+      ),
       findsOneWidget,
     );
 
@@ -260,9 +263,12 @@ void main() {
     expect(find.byIcon(Icons.list_alt), findsOneWidget);
     expect(find.text('Play Recording'), findsNothing);
     expect(find.byType(RecordingPlayer), findsOneWidget);
+    expect(find.text('Rename Folder'), findsNothing);
+    expect(find.byTooltip('Rename Folder'), findsOneWidget);
+    expect(find.text('Total Files: 3'), findsOneWidget);
     expect(
-      tester.getTopLeft(find.byType(RecordingPlayer)).dy,
-      lessThan(tester.getTopLeft(find.text('Rename Folder')).dy),
+      tester.getTopLeft(find.text('Total Files: 3')).dy,
+      lessThan(tester.getTopLeft(find.byType(RecordingPlayer)).dy),
     );
     expect(find.byTooltip('Play'), findsOneWidget);
     expect(client.files, 1);
@@ -379,6 +385,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('morning'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('play-pause')));
+    await tester.pumpAndSettle();
 
     String clock() =>
         tester.widget<Text>(find.byKey(const Key('playback-time'))).data!;
@@ -431,6 +439,8 @@ void main() {
     await drag.moveTo(Offset(bar.right - 40, bar.center.dy));
     await tester.pump();
     expect(identical(shown(), before), isFalse);
+    await tester.ensureVisible(find.byKey(const Key('scrub-bar')));
+    await tester.pump();
     final scrubbed = tester.widget<Slider>(find.byKey(const Key('scrub-bar')));
     expect(scrubbed.value, greaterThan(5));
     await drag.up();

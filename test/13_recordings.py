@@ -449,6 +449,9 @@ def main() -> int:
                     failures.append(f"list missing {folder}: {listing!r}")
                 if listing.get("recording"):
                     failures.append("list still recording after stop")
+                info = next((item for item in listing.get("folders") or [] if item.get("name") == folder), None)
+                if not info or "duration" not in info or "rolls" not in info or "size" not in info:
+                    failures.append(f"list missing recording details {info!r}")
 
             with http_get(base + f"/recordings/{folder_url}/preview") as response:
                 preview = response.read()

@@ -216,6 +216,10 @@ class RecordingFolder {
     required this.mainStill,
     required this.files,
     this.sources,
+    this.duration = 0,
+    this.rolls = 0,
+    this.wins = 0,
+    this.foodDispensed = 0,
   });
 
   final String name;
@@ -226,6 +230,14 @@ class RecordingFolder {
 
   /// Tracks that can be combined, or null from an older machine.
   final List<String>? sources;
+  final double duration;
+  final int rolls;
+  final int wins;
+  final int foodDispensed;
+
+  int get fileCount => files.length;
+
+  int get memory => files.fold(0, (sum, file) => sum + file.size);
 
   List<String> get combinable => [
     for (final source in combineSources)
@@ -250,6 +262,10 @@ class RecordingFolder {
       for (final file in files)
         {'name': file.name, 'kind': file.kind, 'size': file.size},
     ],
+    'duration': duration,
+    'rolls': rolls,
+    'wins': wins,
+    'food_dispensed': foodDispensed,
   };
 
   factory RecordingFolder.fromJson(Map<String, dynamic> json) {
@@ -272,6 +288,10 @@ class RecordingFolder {
               : 'main_camera_still.jpg'),
       files: files,
       sources: json['sources'] is List ? _strings(json['sources']) : null,
+      duration: (json['duration'] as num?)?.toDouble() ?? 0,
+      rolls: (json['rolls'] as num?)?.toInt() ?? 0,
+      wins: (json['wins'] as num?)?.toInt() ?? 0,
+      foodDispensed: (json['food_dispensed'] as num?)?.toInt() ?? 0,
     );
   }
 }

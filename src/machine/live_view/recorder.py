@@ -75,6 +75,19 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _parse_time(value) -> Optional[datetime]:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        return stamp.replace(tzinfo=timezone.utc)
+    return stamp
+
+
 def safe_name(name: str) -> str:
     """A single path segment that is safe as a folder or file name."""
     text = str(name or "").strip()
@@ -1123,6 +1136,7 @@ class Recorder:
         created = meta.get("created") or datetime.fromtimestamp(path.stat().st_ctime, timezone.utc).isoformat()
         updated = meta.get("updated") or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
         still = meta.get("main_still") or track_file(path, meta, "still") or STILL_NAME
+        rolls, wins, food = self._play_stats(path, meta, created, updated)
         return {
             "name": path.name,
             "created": created,
@@ -1131,7 +1145,63 @@ class Recorder:
             "recording": bool(meta.get("recording")),
             "sources": sources,
             "files": files,
+            "duration": self._duration(meta),
+            "file_count": len(files),
+            "size": sum(item["size"] for item in files),
+            "rolls": rolls,
+            "wins": wins,
+            "food_dispensed": food,
         }
+
+    def _duration(self, meta: dict) -> float:
+        ended = float(meta.get("ended") or 0.0)
+        start = float(meta.get("video_start") or meta.get("audio_start") or 0.0)
+        if ended > 0 and start > 0 and ended >= start:
+            return ended - start
+        created = _parse_time(meta.get("created"))
+        updated = _parse_time(meta.get("updated"))
+        if created is not None and updated is not None and updated >= created:
+            return (updated - created).total_seconds()
+        return 0.0
+
+    def _play_stats(self, path: Path, meta: dict, created: str, updated: str) -> tuple[int, int, int]:
+        name = track_file(path, meta, "logs") or LOGS_NAME
+        logs = path / name
+        if not logs.is_file():
+            return 0, 0, 0
+        start = _parse_time(created)
+        stop = _parse_time(updated)
+        rolls = wins = food = 0
+        try:
+            lines = logs.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return 0, 0, 0
+        for line in lines:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                event = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            stamp = _parse_time(event.get("timestamp"))
+            if stamp is not None and start is not None and stamp < start:
+                continue
+            if stamp is not None and stop is not None and stamp > stop:
+                continue
+            kind = str(event.get("event_type") or "")
+            if kind in {"round_win", "round_lose"}:
+                rolls += 1
+                if kind == "round_win":
+                    wins += 1
+            foods = event.get("foods_dispensed")
+            if isinstance(foods, list):
+                food += len(foods)
+            elif isinstance(foods, (int, float)):
+                food += int(foods)
+        return rolls, wins, food
 
     def _gaps_for(self, folder: Optional[Path]) -> list[str]:
         gaps = []

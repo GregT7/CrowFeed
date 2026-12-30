@@ -387,7 +387,20 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     return Scaffold(
       appBar: AppBar(
         flexibleSpace: const WoodBar(),
-        title: Text(open == null ? 'Recordings' : open.name),
+        title: open == null
+            ? const Text('Recordings')
+            : Row(
+                children: [
+                  Expanded(
+                    child: Text(open.name, overflow: TextOverflow.ellipsis),
+                  ),
+                  IconButton(
+                    tooltip: 'Rename Folder',
+                    icon: const PixelIcon(Icons.edit),
+                    onPressed: () => _renameFolder(open),
+                  ),
+                ],
+              ),
         leading: open == null
             ? null
             : IconButton(
@@ -522,16 +535,11 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         subtitle: Text(
           _inProgress(folder)
               ? 'Recording Now'
-              : 'Created ${formatTimestamp(folder.created)}\n'
-                    'Updated ${formatTimestamp(folder.updated)}',
+              : 'Last Updated: ${formatAgo(folder.updated)}\n'
+                    'Created: ${formatClockTimestamp(folder.created)}',
           style: const TextStyle(fontSize: 15, color: Pixel.muted),
         ),
         isThreeLine: true,
-        trailing: IconButton(
-          tooltip: 'Rename Folder',
-          icon: const PixelIcon(Icons.edit),
-          onPressed: () => _renameFolder(folder),
-        ),
         onTap: () => setState(() {
           _open = folder;
           _exportNote = null;
@@ -550,6 +558,8 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _folderDetails(folder),
+          const SizedBox(height: 16),
           if (_inProgress(folder))
             const Padding(
               padding: EdgeInsets.only(bottom: 12),
@@ -563,19 +573,6 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
               recording: folder,
               pauses: _pauses,
             ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => _renameFolder(folder),
-              icon: const PixelIcon(Icons.edit),
-              label: const Text('Rename Folder'),
-            ),
-          ),
-          OutlinedButton.icon(
-            onPressed: ready ? () => _exportFiles(folder) : null,
-            icon: const PixelIcon(Icons.phone_iphone),
-            label: const Text('Export Files to Phone'),
-          ),
           const SizedBox(height: 16),
           for (final file in folder.files) _fileTile(folder, file),
           const SizedBox(height: 16),
@@ -610,6 +607,31 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: ready ? () => _exportFiles(folder) : null,
+            icon: const PixelIcon(Icons.phone_iphone),
+            label: const Text('Export Files to Phone'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _folderDetails(RecordingFolder folder) {
+    return PixelPanel(
+      title: 'Recording',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Recorded: ${formatClockTimestamp(folder.created)}'),
+          Text('Last Updated: ${formatAgo(folder.updated)}'),
+          Text('Duration: ${formatDuration(folder.duration)}'),
+          Text('Total Files: ${folder.fileCount}'),
+          Text('Total Memory: ${formatBytes(folder.memory)}'),
+          Text('Total Rolls: ${folder.rolls}'),
+          Text('Food Dispensed: ${folder.foodDispensed}'),
+          Text('Total Wins: ${folder.wins}'),
         ],
       ),
     );
