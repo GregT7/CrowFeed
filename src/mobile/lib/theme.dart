@@ -663,7 +663,7 @@ ThemeData pixelTheme() {
       elevation: 0,
       indicatorColor: Pixel.gold,
       indicatorShape: _square,
-      height: 68,
+      height: 52,
       iconTheme: WidgetStateProperty.resolveWith(
         (states) => IconThemeData(
           color: states.contains(WidgetState.selected)
