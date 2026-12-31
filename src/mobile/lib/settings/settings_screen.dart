@@ -779,17 +779,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   PixelOption(
                     name,
                     presetLabel(name),
-                    icon: Icons.casino,
-                    color: Pixel.accentFor(name),
+                    icon: presetStyle(name).$1,
+                    color: presetStyle(name).$2,
                   ),
               ],
               onChanged: _saving ? null : _applyPreset,
             ),
+            const SizedBox(height: 10),
+            const Text(
+              'About Each Preset',
+              style: TextStyle(fontSize: 16, color: Pixel.muted),
+            ),
+            const SizedBox(height: 4),
             Wrap(
-              children: [
-                for (final name in presetNames)
-                  SettingInfo(SettingHelp.modeFor(name)),
-              ],
+              spacing: 6,
+              runSpacing: 6,
+              children: [for (final name in presetNames) PresetChip(name)],
             ),
             const SizedBox(height: 12),
             _slider(
@@ -811,29 +816,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   PixelOption(
                     action,
                     titleCase(action),
-                    icon: Icons.radio_button_checked,
-                    color: Pixel.accentFor(action),
+                    icon: actionStyle(action).$1,
+                    color: actionStyle(action).$2,
                   ),
               ],
               onChanged: _saving
                   ? null
                   : (action) => _edit(_settings!.copyWith(buttonAction: action)),
             ),
+            if (usesPayFood(settings.buttonAction)) ...[
+              const SizedBox(height: 12),
+              const SettingLabel(SettingHelp.payFood),
+              const SizedBox(height: 4),
+              PixelDropdown<String>(
+                key: ValueKey('pay-food:${settings.payFood}'),
+                value: settings.payFood,
+                options: [
+                  for (final food in knownFoods)
+                    PixelOption(food, titleCase(food), food: food),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (food) => _edit(_settings!.copyWith(payFood: food)),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                settings.buttonAction == 'none'
+                    ? 'With None, Pay Food is only the picture on the '
+                          'machine screen. $payFoodNote'
+                    : payFoodNote,
+                key: const Key('pay-food-note'),
+                style: const TextStyle(
+                  fontSize: 16,
+                  height: 1.15,
+                  color: Pixel.muted,
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
-            const SettingLabel(SettingHelp.payFood),
-            const SizedBox(height: 4),
-            PixelDropdown<String>(
-              key: ValueKey('pay-food:${settings.payFood}'),
-              value: settings.payFood,
-              options: [
-                for (final food in knownFoods)
-                  PixelOption(food, titleCase(food), food: food),
-              ],
-              onChanged: _saving
-                  ? null
-                  : (food) => _edit(_settings!.copyWith(payFood: food)),
-            ),
-            const SizedBox(height: 8),
             _checkbox(
               key: const Key('play-start'),
               help: SettingHelp.playStart,

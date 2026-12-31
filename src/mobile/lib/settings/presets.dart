@@ -88,38 +88,77 @@ const presetPurposes = {
       'The dialogs for named modes list the preset mapping, not later edits.',
 };
 
-String presetInfoText(String mode) {
-  final purpose = presetPurposes[mode] ?? presetPurposes['custom']!;
+/// Whether [action] uses Pay Food. Slot drops whatever food wins.
+bool usesPayFood(String action) => action == 'pay' || action == 'none';
+
+const playLabels = {
+  'play_start': 'Start Animation & Sound',
+  'play_count': 'Roll Count Animation & Sound',
+  'play_end': 'End Animation & Sound',
+};
+
+/// One setting a preset fills, as (key, label, value).
+typedef PresetRow = (String, String, String);
+
+List<PresetRow> presetRows(String mode) {
   final mapped = presetMaps[mode];
-  if (mapped == null) return purpose;
+  if (mapped == null) return const [];
+  final action = '${mapped['button_action']}';
   final foods = mode == 'full'
-      ? 'foods stay as saved'
-      : [for (final food in mapped['foods'] as List) titleCase('$food')].join(', ');
-  final play = [
-    for (final key in playFlags) '${_flagLabel(key)}: ${_onOff(mapped[key] as bool)}',
-  ].join(', ');
+      ? 'Stay as saved'
+      : [for (final food in mapped['foods'] as List) titleCase('$food')]
+            .join(', ');
   final sounds = [
     for (final key in soundFlags)
-      '${_flagLabel(key)}: ${_onOff(mapped[key] as bool)}',
-  ].join(', ');
-  return '$purpose\n\n'
-      'Button Action: ${titleCase('${mapped['button_action']}')}\n'
-      'Foods: $foods\n'
-      'Pay Food: ${titleCase('${mapped['pay_food']}')}\n'
-      'Win Rate: ${mapped['win_rate']}%\n'
-      'Spin Time: ${_seconds(mapped['spin_ms'])}\n'
-      'Column Stop Gap: ${_seconds(mapped['column_stop_gap_ms'])}\n'
-      'Result Pause: ${_seconds(mapped['result_pause_ms'])}\n'
-      'Win Highlight: ${_seconds(mapped['win_highlight_ms'])}\n'
-      'Win Popup: ${_seconds(mapped['win_popup_ms'])}\n'
-      'Roll Limit: ${mapped['roll_limit']}\n'
-      'Reward Cutoff: ${mapped['total_reward_cutoff']}\n'
-      'Play: $play\n'
-      'Sounds: $sounds';
+      if (mapped[key] == true) _flagLabel(key),
+  ];
+  return [
+    ('button_action', 'Button Action', titleCase(action)),
+    ('foods', 'Foods', foods),
+    if (usesPayFood(action))
+      ('pay_food', 'Pay Food', titleCase('${mapped['pay_food']}')),
+    ('win_rate', 'Win Rate', '${mapped['win_rate']}%'),
+    ('spin_ms', 'Spin Time', _seconds(mapped['spin_ms'])),
+    (
+      'column_stop_gap_ms',
+      'Column Stop Gap',
+      _seconds(mapped['column_stop_gap_ms']),
+    ),
+    ('result_pause_ms', 'Result Pause', _seconds(mapped['result_pause_ms'])),
+    (
+      'win_highlight_ms',
+      'Win Highlight',
+      _seconds(mapped['win_highlight_ms']),
+    ),
+    ('win_popup_ms', 'Win Popup', _seconds(mapped['win_popup_ms'])),
+    ('roll_limit', 'Roll Limit', '${mapped['roll_limit']}'),
+    (
+      'total_reward_cutoff',
+      'Reward Cutoff',
+      '${mapped['total_reward_cutoff']}',
+    ),
+    for (final key in playFlags)
+      (key, playLabels[key]!, _onOff(mapped[key] as bool)),
+    (
+      'sounds',
+      'Sounds',
+      sounds.length == soundFlags.length ? 'All On' : sounds.join(', '),
+    ),
+  ];
+}
+
+String presetPurpose(String mode) =>
+    presetPurposes[mode] ?? presetPurposes['custom']!;
+
+String presetInfoText(String mode) {
+  final rows = presetRows(mode);
+  if (rows.isEmpty) return presetPurpose(mode);
+  return '${presetPurpose(mode)}\n\n'
+      '${[for (final (_, label, value) in rows) '$label: $value'].join('\n')}';
 }
 
 String _flagLabel(String key) {
-  return titleCase(key.replaceFirst('sound_', '').replaceFirst('play_', ''));
+  return titleCase(key.replaceFirst('sound_', ''));
 }
 
 String _onOff(bool on) => on ? 'On' : 'Off';
@@ -170,7 +209,9 @@ MachineSettings applyPreset(MachineSettings current, String mode) {
     totalRewardCutoff: mapped['total_reward_cutoff'] as int,
     rollLimit: mapped['roll_limit'] as int,
     buttonAction: mapped['button_action'] as String,
-    payFood: mapped['pay_food'] as String,
+    payFood: usesPayFood(mapped['button_action'] as String)
+        ? mapped['pay_food'] as String
+        : current.payFood,
     playStart: mapped['play_start'] as bool,
     playCount: mapped['play_count'] as bool,
     playEnd: mapped['play_end'] as bool,
@@ -198,7 +239,8 @@ bool _presetMatches(
   if (settings.totalRewardCutoff != preset['total_reward_cutoff'] ||
       settings.rollLimit != preset['roll_limit'] ||
       settings.buttonAction != preset['button_action'] ||
-      settings.payFood != preset['pay_food'] ||
+      (usesPayFood(settings.buttonAction) &&
+          settings.payFood != preset['pay_food']) ||
       settings.playStart != preset['play_start'] ||
       settings.playCount != preset['play_count'] ||
       settings.playEnd != preset['play_end']) {

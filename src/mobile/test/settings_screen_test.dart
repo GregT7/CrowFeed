@@ -2,6 +2,7 @@ import 'package:crowfeed/cache.dart';
 import 'package:crowfeed/live_view/cameras.dart';
 import 'package:crowfeed/live_view/machine_address.dart';
 import 'package:crowfeed/settings/machine_settings.dart';
+import 'package:crowfeed/settings/presets.dart';
 import 'package:crowfeed/settings/setting_help.dart';
 import 'package:crowfeed/settings/settings_screen.dart';
 import 'package:crowfeed/theme.dart';
@@ -114,7 +115,6 @@ void main() {
       SettingHelp.mode,
       SettingHelp.winRate,
       SettingHelp.buttonAction,
-      SettingHelp.payFood,
       SettingHelp.playStart,
       SettingHelp.playCount,
       SettingHelp.playEnd,
@@ -262,12 +262,56 @@ void main() {
       expect(find.textContaining(entry.value), findsOneWidget);
       if (entry.key != 'custom') {
         expect(find.textContaining('Button Action:'), findsOneWidget);
-        expect(find.textContaining('Pay Food:'), findsOneWidget);
+        expect(
+          find.textContaining('Pay Food:'),
+          entry.key == 'tray' || entry.key == 'button_pay'
+              ? findsOneWidget
+              : findsNothing,
+        );
+        expect(find.textContaining('Start Animation & Sound:'), findsOneWidget);
         expect(find.textContaining('Win Rate:'), findsOneWidget);
       }
       await tester.tap(find.byKey(const Key('setting-help')));
       await tester.pumpAndSettle();
     }
+  });
+
+  testWidgets('Pay Food shows only for Pay and None', (tester) async {
+    await open(tester);
+    final payFood = find.byKey(const Key('info-pay_food'));
+    final action = find.byKey(const ValueKey('button-action:slot'));
+    expect(payFood, findsNothing);
+    expect(find.text('Roll Count Animation & Sound'), findsOneWidget);
+
+    await press(tester, find.byKey(const Key('info-button_action')));
+    for (final name in ['none', 'pay', 'slot']) {
+      expect(find.byKey(Key('action-help-$name')), findsOneWidget);
+    }
+    await tester.tap(find.byKey(const Key('setting-help')));
+    await tester.pumpAndSettle();
+
+    await press(tester, action);
+    await tester.tap(find.byKey(const Key('option-Pay')));
+    await tester.pumpAndSettle();
+    expect(find.text(payFoodNote), findsOneWidget);
+    await press(tester, payFood);
+    expect(find.text(SettingHelp.payFood.text), findsOneWidget);
+    await tester.tap(find.byKey(const Key('setting-help')));
+    await tester.pumpAndSettle();
+
+    await press(tester, find.byKey(const ValueKey('button-action:pay')));
+    await tester.tap(find.byKey(const Key('option-None')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('only the picture'), findsOneWidget);
+  });
+
+  test('slot presets ignore Pay Food', () {
+    for (final mode in ['short_slot', 'full']) {
+      final filled = applyPreset(_start, mode).copyWith(payFood: 'grapes');
+      expect(matchMode(filled), mode);
+    }
+    final pay = applyPreset(_start, 'button_pay').copyWith(payFood: 'grapes');
+    expect(matchMode(pay), 'custom');
   });
 
   testWidgets('a preset fills the form and a later edit shows Custom', (
@@ -276,7 +320,7 @@ void main() {
     await open(tester);
     expect(find.text('Custom'), findsWidgets);
     await press(tester, find.text('Custom').first);
-    await tester.tap(find.text('Button Pay').last);
+    await tester.tap(find.byKey(const Key('option-Button Pay')));
     await tester.pumpAndSettle();
     expect(find.text('Button Pay'), findsWidgets);
     expect(
@@ -359,7 +403,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await press(tester, find.text('Custom').first);
-    await tester.tap(find.text('Button Pay').last);
+    await tester.tap(find.byKey(const Key('option-Button Pay')));
     await tester.pumpAndSettle();
     expect(find.text('Button Pay'), findsWidgets);
     expect(

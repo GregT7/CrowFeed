@@ -104,39 +104,45 @@ class SettingHelp {
   static const buttonAction = SettingHelp(
     'button_action',
     'Button Action',
-    'What an idle arcade-button press does. '
-        'None ignores the press. Pay drops the pay food. Slot starts a spin.',
+    'What happens when the crow presses the arcade button.',
   );
   static const payFood = SettingHelp(
     'pay_food',
     'Pay Food',
-    'The food dropped when Button Action is Pay.',
+    'With Pay, this is the food every press drops. '
+        'With None, it is only the picture on the machine screen.\n\n'
+        '$payFoodNote',
   );
   static const playStart = SettingHelp(
     'play_start',
-    'Play Start',
-    'Plays the boot intro when a session starts.',
+    'Start Animation & Sound',
+    'Plays the intro animation and its sound together when a session '
+        'starts. Turning it off skips both.',
   );
   static const playCount = SettingHelp(
     'play_count',
-    'Play Count',
-    'Shows the remaining-roll count at the start of a session.',
+    'Roll Count Animation & Sound',
+    'Plays the animation and sound that count out the rolls left, '
+        'at the start of a session and after each round. '
+        'Turning it off skips both.',
   );
   static const playEnd = SettingHelp(
     'play_end',
-    'Play End',
-    'Plays the session-end sequence when the game stops.',
+    'End Animation & Sound',
+    'Plays the ending animation and its sound together when the session '
+        'is over. Turning it off skips both.',
   );
   static const sounds = {
     'sound_start': SettingHelp(
       'sound_start',
       'Start Sound',
-      'Plays the start cue when Play Start is on.',
+      'Plays the start cue when Start Animation & Sound is on.',
     ),
     'sound_count': SettingHelp(
       'sound_count',
       'Count Sound',
-      'Plays the count cue while remaining rolls are shown.',
+      'Plays the count cue while Roll Count Animation & Sound shows the '
+          'rolls left.',
     ),
     'sound_spin': SettingHelp(
       'sound_spin',
@@ -176,7 +182,7 @@ class SettingHelp {
     'sound_end': SettingHelp(
       'sound_end',
       'End Sound',
-      'Plays the end cue when Play End is on.',
+      'Plays the end cue when End Animation & Sound is on.',
     ),
   };
   static const restart = SettingHelp(
@@ -223,9 +229,160 @@ class SettingHelp {
   };
 }
 
+const payFoodNote =
+    'The crow earns Pay Food by pressing the button, which uses a roll. '
+    'Feed Now is you dropping any food from your phone without using a roll.';
+
+/// The icon and color that mark each preset.
+(IconData, Color) presetStyle(String name) => switch (name) {
+  'tray' => (Icons.inventory_2, Pixel.teal),
+  'button_pay' => (Icons.monetization_on, Pixel.green),
+  'short_slot' => (Icons.school, Pixel.orange),
+  'full' => (Icons.casino, Pixel.pink),
+  _ => (Icons.tune, Pixel.purple),
+};
+
+/// The icon and color that mark each button action.
+(IconData, Color) actionStyle(String action) => switch (action) {
+  'none' => (Icons.block, Pixel.edgeLight),
+  'pay' => (Icons.monetization_on, Pixel.green),
+  _ => (Icons.casino, Pixel.pink),
+};
+
+const actionHelp = {
+  'none': (
+    'None',
+    'Pressing the arcade button does nothing. You hand out food with Feed Now.',
+  ),
+  'pay': (
+    'Pay',
+    'Every press instantly drops one serving of the Pay Food you pick. '
+        'There are no reels and no losing.',
+  ),
+  'slot': (
+    'Slot',
+    'A press spins the reels. Food drops only when three matching foods '
+        'line up.',
+  ),
+};
+
+(IconData, Color) _rowStyle(String key, String mode) => switch (key) {
+  'button_action' => actionStyle('${presetMaps[mode]?['button_action']}'),
+  'foods' => (Icons.restaurant, Pixel.green),
+  'pay_food' => (Icons.monetization_on, Pixel.gold),
+  'win_rate' => (Icons.percent, Pixel.teal),
+  'spin_ms' => (Icons.timer, Pixel.blue),
+  'column_stop_gap_ms' => (Icons.skip_next, Pixel.blue),
+  'result_pause_ms' => (Icons.pause, Pixel.blue),
+  'win_highlight_ms' => (Icons.star, Pixel.gold),
+  'win_popup_ms' => (Icons.emoji_events, Pixel.gold),
+  'roll_limit' => (Icons.casino, Pixel.pink),
+  'total_reward_cutoff' => (Icons.flag, Pixel.orange),
+  'play_start' => (Icons.play_arrow, Pixel.green),
+  'play_count' => (Icons.animation, Pixel.orange),
+  'play_end' => (Icons.stop, Pixel.red),
+  _ => (Icons.volume_up, Pixel.purple),
+};
+
+Widget _helpContent(SettingHelp help) {
+  if (help.id == SettingHelp.buttonAction.id) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(help.text),
+        for (final MapEntry(key: action, value: (name, text))
+            in actionHelp.entries)
+          _ActionRow(action: action, name: name, text: text),
+      ],
+    );
+  }
+  if (help.id.startsWith('mode_')) {
+    final mode = help.id.substring(5);
+    final rows = presetRows(mode);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FoodText(presetPurpose(mode)),
+        if (rows.isNotEmpty) const SizedBox(height: 10),
+        for (final (i, (key, label, value)) in rows.indexed)
+          Container(
+            color: i.isEven ? Pixel.field : Pixel.panelAlt,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Row(
+              children: [
+                PixelIcon(
+                  _rowStyle(key, mode).$1,
+                  size: 18,
+                  color: _rowStyle(key, mode).$2,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FoodText(
+                    '$label: $value',
+                    style: const TextStyle(fontSize: 17, height: 1.1),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+  return FoodText(help.text);
+}
+
+class _ActionRow extends StatelessWidget {
+  const _ActionRow({
+    required this.action,
+    required this.name,
+    required this.text,
+  });
+
+  final String action;
+  final String name;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color) = actionStyle(action);
+    return Container(
+      key: Key('action-help-$action'),
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(8),
+      decoration: PixelFill(fill: PixelFill.tint(color, 0.25), frame: color),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          PixelIcon(icon, size: 28, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: TextStyle(
+                    fontSize: 22,
+                    height: 1.1,
+                    color: Color.lerp(color, Colors.white, 0.3),
+                  ),
+                ),
+                Text(text, style: const TextStyle(fontSize: 17, height: 1.15)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Explains [help] in a popup that any tap closes.
 Future<void> showSettingHelp(BuildContext context, SettingHelp help) {
   FocusManager.instance.primaryFocus?.unfocus();
+  final (IconData? icon, Color accent) = help.id.startsWith('mode_')
+      ? presetStyle(help.id.substring(5))
+      : (null, Pixel.teal);
   return showDialog<void>(
     context: context,
     builder: (context) => GestureDetector(
@@ -235,12 +392,60 @@ Future<void> showSettingHelp(BuildContext context, SettingHelp help) {
         child: PixelDialog(
           key: const Key('setting-help'),
           title: Text(help.title),
-          content: FoodText(help.text),
-          accent: Pixel.teal,
+          content: _helpContent(help),
+          accent: accent,
+          icon: icon,
         ),
       ),
     ),
   );
+}
+
+/// A labeled chip that explains one preset.
+class PresetChip extends StatelessWidget {
+  const PresetChip(this.mode, {super.key});
+
+  final String mode;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color) = presetStyle(mode);
+    final help = SettingHelp.modeFor(mode);
+    return Semantics(
+      button: true,
+      label: 'About ${help.title}',
+      child: GestureDetector(
+        key: Key('info-${help.id}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => showSettingHelp(context, help),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          decoration: PixelFill(
+            fill: PixelFill.tint(color, 0.3),
+            frame: color,
+            width: 2,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PixelIcon(
+                icon,
+                size: 16,
+                color: Color.lerp(color, Colors.white, 0.25),
+              ),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  help.title,
+                  style: const TextStyle(fontSize: 16, height: 1),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Wraps a setting so tapping its label or empty space explains it.

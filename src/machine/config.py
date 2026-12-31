@@ -316,6 +316,8 @@ def _preset_matches(settings: dict, preset: dict, ignore_foods: bool) -> bool:
     for key in MAPPED_KEYS:
         if ignore_foods and key == "foods":
             continue
+        if key == "pay_food" and preset.get("button_action") == "slot":
+            continue
         if key not in preset:
             continue
         left = settings.get(key)

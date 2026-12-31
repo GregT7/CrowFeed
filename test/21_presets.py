@@ -80,6 +80,12 @@ def main() -> int:
     check("full keeps saved foods", full_foods["foods"] == ["grapes", "mealworms"], str(full_foods["foods"]))
     check("full with other foods", match_mode(full_foods) == "full", str(full_foods))
 
+    for name in ("short_slot", "full"):
+        other = {**apply_preset(defaults, name), "pay_food": "grapes"}
+        check(f"{name} ignores pay_food", match_mode(other) == name, str(other))
+    other = {**apply_preset(defaults, "button_pay"), "pay_food": "grapes"}
+    check("button_pay checks pay_food", match_mode(other) == "custom", str(other))
+
     custom = apply_preset(defaults, "button_pay")
     custom["sound_lose"] = True
     check("edit leaves custom", match_mode(custom) == "custom", str(custom))
