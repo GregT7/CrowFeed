@@ -55,11 +55,19 @@ class PiButton:
         bounce = max(0.0, float(debounce_ms) / 1000.0)
         self._button = gpiozero.Button(gpio, pull_up=True, bounce_time=bounce)
         self._was_pressed = False
+        self._queued = 0
+
+    def queue_press(self) -> None:
+        """Treat a keyboard spin as one arcade-button press."""
+        self._queued += 1
 
     def poll_press(self) -> bool:
         pressed = bool(self._button.is_pressed)
         edge = pressed and not self._was_pressed
         self._was_pressed = pressed
+        if self._queued:
+            self._queued -= 1
+            return True
         return edge
 
     def close(self) -> None:

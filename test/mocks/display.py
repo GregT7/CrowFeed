@@ -58,6 +58,8 @@ class MockDisplay(SlotWindow):
     def _present(self) -> None:
         if self._closed or self._screen is None:
             return
+        if not self._can_present():
+            return
         target = self._screen.get_size()
         frame = self.renderer.surface
         if frame.get_size() != target:

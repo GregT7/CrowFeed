@@ -11,7 +11,9 @@ This is developer bring-up, not an MVP test in spec/test.md.
 from __future__ import annotations
 
 import argparse
+import shutil
 import struct
+import subprocess
 import sys
 import time
 import wave
@@ -22,6 +24,7 @@ MACHINE = ROOT / "src" / "machine"
 TEST_DIR = ROOT / "test"
 LOG_DIR = ROOT / "logs"
 CAMERA_JPEG = LOG_DIR / "part_check_camera.jpg"
+MIC_WAV = LOG_DIR / "part_check_mic.wav"
 
 sys.path.insert(0, str(MACHINE))
 
@@ -227,6 +230,34 @@ def capture_mic(mic, seconds: float) -> tuple[bytes, int]:
     return payload, pcm_peak(payload)
 
 
+def write_wav(path: Path, payload: bytes, sample_rate: int, channels: int, sample_width: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(channels)
+        handle.setsampwidth(sample_width)
+        handle.setframerate(sample_rate)
+        handle.writeframes(payload)
+
+
+def play_wav(path: Path) -> None:
+    """Play a WAV on the default output, which is the HDMI monitor on this Pi."""
+    aplay = shutil.which("aplay")
+    if aplay:
+        subprocess.run([aplay, "-q", str(path)], check=False)
+        return
+    try:
+        import pygame
+    except ImportError:
+        print(f"Could not play {path}: aplay and pygame are missing.")
+        return
+    if not pygame.mixer.get_init():
+        pygame.mixer.init()
+    sound = pygame.mixer.Sound(str(path))
+    channel = sound.play()
+    while channel is not None and channel.get_busy():
+        time.sleep(0.05)
+
+
 def wait_for_press(button, timeout: float) -> bool:
     deadline = time.monotonic() + max(0.0, timeout)
     while time.monotonic() < deadline:
@@ -409,6 +440,10 @@ def check_camera(
 def check_mic(config: dict, mock: bool, auto_yes: bool, bag: DeviceBag, seconds: float) -> str:
     print("\n=== mic ===")
     mic = bag.track(open_mic(config, mock))
+    loud = b""
+    sample_rate = 16000
+    channels = 1
+    sample_width = 2
     try:
         print(f"Listening for {seconds:.1f} seconds. Stay quiet for the first capture.")
         quiet, quiet_peak = capture_mic(mic, seconds)
@@ -424,10 +459,17 @@ def check_mic(config: dict, mock: bool, auto_yes: bool, bag: DeviceBag, seconds:
             print("Mic returned no samples on the second capture.")
             return "fail"
         print(f"Sound peak: {loud_peak}")
-        heard = ask("Did the mic pick up the clap or spoken sound?", auto_yes)
-        return heard
+        sample_rate = int(getattr(mic, "sample_rate", sample_rate))
+        channels = int(getattr(mic, "channels", channels))
+        sample_width = int(getattr(mic, "sample_width", sample_width))
     finally:
         bag.close_all()
+
+    write_wav(MIC_WAV, loud, sample_rate, channels, sample_width)
+    print(f"Saved mic recording to {MIC_WAV}")
+    print("Playing the recording back on the default output.")
+    play_wav(MIC_WAV)
+    return ask("Did you hear your recording played back?", auto_yes)
 
 
 def check_servo(config: dict, mock: bool, auto_yes: bool, bag: DeviceBag) -> str:

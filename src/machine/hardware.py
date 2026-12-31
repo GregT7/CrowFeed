@@ -46,18 +46,20 @@ def _pi_devices(config: dict) -> SimpleNamespace:
     csi = PiCamera(config=config)
     usb = UsbCamera(config=config)
     display = PiDisplay(config)
+    button = PiButton(
+        gpio=int(config.get("button_gpio", 17)),
+        debounce_ms=int(config.get("debounce_ms", 50)),
+    )
+    audio = PiAudio(config)
     return SimpleNamespace(
-        button=PiButton(
-            gpio=int(config.get("button_gpio", 17)),
-            debounce_ms=int(config.get("debounce_ms", 50)),
-        ),
+        button=button,
         servo=PiServoBank(gpio_by_food=servo_gpio_map(config)),
         display=display,
-        audio=PiAudio(config),
+        audio=audio,
         camera=csi,
         cameras=[csi, usb],
         mic=PiMic(config=config),
-        keys=PiKeys(display),
+        keys=PiKeys(display, button, audio),
     )
 
 

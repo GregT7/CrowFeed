@@ -422,6 +422,9 @@ class CrowFeedApp:
             show(network.get("wifi", ""), network.get("ip", ""))
         if self.hardware.keys is not None and self.hardware.keys.poll():
             self.request_stop()
+        flush = getattr(self.hardware.display, "flush_present", None)
+        if callable(flush):
+            flush()
 
     def run_forever(self) -> None:
         self.start()

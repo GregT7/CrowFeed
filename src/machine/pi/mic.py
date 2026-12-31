@@ -75,16 +75,43 @@ class PiMic:
         import sounddevice as sd
 
         device = _pick_input_device_sounddevice(sd)
-        stream = sd.RawInputStream(
-            samplerate=self.sample_rate,
-            channels=self.channels,
-            dtype="int16",
-            blocksize=self._chunk_samples,
-            device=device,
-        )
-        stream.start()
-        self._stream = stream
-        self._backend = "sounddevice"
+        last_error = None
+        for rate in _candidate_rates(sd, device, self.sample_rate):
+            try:
+                sd.check_input_settings(
+                    device=device,
+                    channels=self.channels,
+                    dtype="int16",
+                    samplerate=rate,
+                )
+            except Exception as exc:
+                last_error = exc
+                continue
+            chunk_samples = max(int(rate * self.chunk_ms / 1000), 1)
+            stream = None
+            try:
+                stream = sd.RawInputStream(
+                    samplerate=rate,
+                    channels=self.channels,
+                    dtype="int16",
+                    blocksize=chunk_samples,
+                    device=device,
+                )
+                stream.start()
+            except Exception as exc:
+                last_error = exc
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+                continue
+            self.sample_rate = rate
+            self._chunk_samples = chunk_samples
+            self._stream = stream
+            self._backend = "sounddevice"
+            return
+        raise last_error or RuntimeError("USB mic sample rate not supported")
 
     def _open_pyaudio(self) -> None:
         import pyaudio
@@ -118,6 +145,24 @@ class PiMic:
                 return b""
             time.sleep(0.01)
             return b"\x00" * nbytes
+
+
+def _candidate_rates(sd, device, requested: int) -> list[int]:
+    """Keep the requested rate first, then rates this USB device can open."""
+    rates = [int(requested)]
+    try:
+        info = sd.query_devices(device)
+        default = int(round(float(info.get("default_samplerate") or 0)))
+        if default > 0:
+            rates.append(default)
+    except Exception:
+        pass
+    rates.extend((48000, 44100, 16000))
+    unique: list[int] = []
+    for rate in rates:
+        if rate > 0 and rate not in unique:
+            unique.append(rate)
+    return unique
 
 
 def _name_looks_like_usb_mic(name: str) -> bool:
