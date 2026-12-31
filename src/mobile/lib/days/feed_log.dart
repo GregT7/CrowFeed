@@ -74,22 +74,30 @@ String dayKey(DateTime day) =>
     '${day.month.toString().padLeft(2, '0')}-'
     '${day.day.toString().padLeft(2, '0')}';
 
-/// Reads whole-day notes saved on this phone.
-Future<Map<String, String>> loadDayNotes() async {
+/// Notes for each day, keyed by [dayKey].
+typedef DayNotes = Map<String, List<String>>;
+
+/// Reads each day's notes. A single note saved by an older app carries over.
+Future<DayNotes> loadDayNotes() async {
   final prefs = SharedPreferencesAsync();
   final raw = await prefs.getString(_notesKey);
   if (raw == null || raw.isEmpty) return {};
   final decoded = jsonDecode(raw);
   if (decoded is! Map) return {};
-  return {
-    for (final entry in decoded.entries)
-      if (entry.key is String && entry.value is String)
-        entry.key as String: entry.value as String,
-  };
+  final notes = <String, List<String>>{};
+  for (final entry in decoded.entries) {
+    final value = entry.value;
+    final list = [
+      for (final item in value is List ? value : [value])
+        if (item is String && item.trim().isNotEmpty) item,
+    ];
+    if (entry.key is String && list.isNotEmpty) notes[entry.key] = list;
+  }
+  return notes;
 }
 
-/// Writes whole-day notes so Days still works when the machine is off.
-Future<void> saveDayNotes(Map<String, String> notes) async {
+/// Writes each day's notes so Days still works when the machine is off.
+Future<void> saveDayNotes(DayNotes notes) async {
   final prefs = SharedPreferencesAsync();
   await prefs.setString(_notesKey, jsonEncode(notes));
 }

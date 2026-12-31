@@ -5,6 +5,18 @@ import '../format.dart';
 import '../theme.dart';
 import 'feed_log.dart';
 
+/// Calendar cell colors.
+abstract final class DayColors {
+  static const past = Color(0xFF0E1533);
+  static const pastEdge = Color(0xFF2C3B70);
+  static const upcoming = Color(0xFF55648A);
+  static const upcomingEdge = Color(0xFF8493B8);
+  static const today = Pixel.gold;
+  static const todayEdge = Pixel.goldLight;
+  static const selected = Color(0xFF0F8F9E);
+  static const selectedEdge = Colors.white;
+}
+
 /// Operator feeding calendar stored on the phone.
 class DaysScreen extends StatefulWidget {
   const DaysScreen({
@@ -18,8 +30,8 @@ class DaysScreen extends StatefulWidget {
 
   final Future<List<FeedLog>> Function() loadLogs;
   final Future<void> Function(List<FeedLog> logs) saveLogs;
-  final Future<Map<String, String>> Function() loadNotes;
-  final Future<void> Function(Map<String, String> notes) saveNotes;
+  final Future<DayNotes> Function() loadNotes;
+  final Future<void> Function(DayNotes notes) saveNotes;
   final DateTime Function()? now;
 
   @override
@@ -28,8 +40,9 @@ class DaysScreen extends StatefulWidget {
 
 class _DaysScreenState extends State<DaysScreen> {
   List<FeedLog> _logs = [];
-  Map<String, String> _notes = {};
+  DayNotes _notes = {};
   late DateTime _month;
+  DateTime? _selected;
   bool _loading = true;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
@@ -60,51 +73,102 @@ class _DaysScreenState extends State<DaysScreen> {
     setState(() => _logs = logs);
   }
 
+  List<FeedLog> _logsOn(DateTime day) => [
+    for (final log in _logs)
+      if (log.day == day) log,
+  ];
+
   Future<void> _openDay(DateTime day) async {
-    await showModalBottomSheet<void>(
+    setState(() => _selected = day);
+    final saved = await showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: Pixel.panel,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      shape: const RoundedRectangleBorder(),
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (context) {
         return _DaySheet(
           day: day,
-          logs: [
-            for (final log in _logs)
-              if (log.day == day) log,
-          ],
-          note: _notes[dayKey(day)] ?? '',
-          onAdd: () => _editLog(day),
+          logs: () => _logsOn(day),
+          notes: () => _notes[dayKey(day)] ?? const [],
           onEdit: (log) => _editLog(day, existing: log),
-          onNote: (note) => _saveNote(day, note),
+          onDelete: _deleteLog,
+          onNotes: (notes) => _saveNotes(day, notes),
         );
       },
     );
+    if (saved != true || !mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          duration: Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Pixel.selected,
+          content: Row(
+            children: [
+              PixelIcon(Icons.check_circle, color: Pixel.green),
+              SizedBox(width: 10),
+              Expanded(child: Text('Note saved')),
+            ],
+          ),
+        ),
+      );
   }
 
   Future<void> _editLog(DateTime day, {FeedLog? existing}) async {
+    if (existing == null && _logsOn(day).isNotEmpty) return;
     final saved = await showDialog<FeedLog>(
       context: context,
       builder: (context) => _LogEditor(day: day, existing: existing, now: _now),
     );
     if (saved == null) return;
-    final next = [
+    await _persist([
       for (final log in _logs)
         if (log.id != saved.id) log,
       saved,
-    ];
-    await _persist(next);
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    await _openDay(day);
+    ]);
   }
 
-  Future<void> _saveNote(DateTime day, String note) async {
+  Future<void> _deleteLog(FeedLog log) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => PixelDialog(
+        title: const Text('Delete Feeding Result'),
+        accent: Pixel.red,
+        content: const Text('Delete this feeding result?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm-delete-log'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Pixel.red,
+              foregroundColor: Pixel.cream,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _persist([
+      for (final item in _logs)
+        if (item.id != log.id) item,
+    ]);
+  }
+
+  Future<void> _saveNotes(DateTime day, List<String> notes) async {
     final next = {..._notes};
     final key = dayKey(day);
-    if (note.trim().isEmpty) {
+    if (notes.isEmpty) {
       next.remove(key);
     } else {
-      next[key] = note.trim();
+      next[key] = notes;
     }
     await widget.saveNotes(next);
     if (!mounted) return;
@@ -117,17 +181,22 @@ class _DaysScreenState extends State<DaysScreen> {
     final stats = monthStats(_logs, _month, now);
     final today = DateTime(now.year, now.month, now.day);
     return Scaffold(
-      appBar: AppBar(flexibleSpace: const PixelBar(), title: const Text('Days')),
+      appBar: AppBar(
+        flexibleSpace: const PixelBar(),
+        title: const Text('Days'),
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                Container(
+                  margin: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                  decoration: const PixelFill(),
                   child: Row(
                     children: [
                       IconButton(
                         tooltip: 'Previous Month',
+                        visualDensity: VisualDensity.compact,
                         onPressed: () => setState(() {
                           _month = DateTime(_month.year, _month.month - 1);
                         }),
@@ -142,6 +211,7 @@ class _DaysScreenState extends State<DaysScreen> {
                       ),
                       IconButton(
                         tooltip: 'Next Month',
+                        visualDensity: VisualDensity.compact,
                         onPressed: () => setState(() {
                           _month = DateTime(_month.year, _month.month + 1);
                         }),
@@ -174,26 +244,44 @@ class _DaysScreenState extends State<DaysScreen> {
                   ),
                 ),
                 Expanded(
-                  child: GridView.count(
-                    padding: const EdgeInsets.all(8),
-                    crossAxisCount: 7,
-                    children: _cells(today),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                    child: _grid(today),
                   ),
                 ),
                 Container(
+                  key: const Key('day-stats'),
                   width: double.infinity,
-                  decoration: const PixelFill(frame: Pixel.edgeLight, width: 3),
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                  decoration: const PixelFill(
+                    frame: Pixel.edgeLight,
+                    width: 3,
+                  ),
+                  padding: const EdgeInsets.all(6),
+                  child: PixelGrid(
+                    gap: 4,
                     children: [
-                      Text('Days Fed: ${stats.daysFed} / ${stats.daysSoFar}'),
-                      Text(
-                        'Successes: ${stats.successes}    Fails: ${stats.fails}',
+                      PixelStat(
+                        icon: Icons.calendar_month,
+                        label: 'Days Fed:',
+                        value: '${stats.daysFed} / ${stats.daysSoFar}',
                       ),
-                      Text('Attempted Fed: ${stats.attemptedPercent}%'),
-                      Text(
-                        'Success: ${stats.successPercent}%    Fail: ${stats.failPercent}%',
+                      PixelStat(
+                        icon: Icons.percent,
+                        label: 'Attempted Fed:',
+                        value: '${stats.attemptedPercent}%',
+                        color: Pixel.teal,
+                      ),
+                      PixelStat(
+                        icon: Icons.check_circle,
+                        label: 'Successes:',
+                        value: '${stats.successes} (${stats.successPercent}%)',
+                        color: Pixel.green,
+                      ),
+                      PixelStat(
+                        icon: Icons.cancel,
+                        label: 'Fails:',
+                        value: '${stats.fails} (${stats.failPercent}%)',
+                        color: Pixel.red,
                       ),
                     ],
                   ),
@@ -203,47 +291,114 @@ class _DaysScreenState extends State<DaysScreen> {
     );
   }
 
-  List<Widget> _cells(DateTime today) {
+  /// Every week of the month, sized to fit the space it is given.
+  Widget _grid(DateTime today) {
     final first = DateTime(_month.year, _month.month, 1);
     final lead = first.weekday % 7;
     final count = DateTime(_month.year, _month.month + 1, 0).day;
-    return [
-      for (var i = 0; i < lead; i++) const SizedBox.shrink(),
-      for (var day = 1; day <= count; day++)
-        _dayCell(DateTime(_month.year, _month.month, day), today),
-    ];
+    final weeks = (lead + count + 6) ~/ 7;
+    return Column(
+      children: [
+        for (var week = 0; week < weeks; week++)
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = week * 7; i < week * 7 + 7; i++)
+                  Expanded(
+                    child: i < lead || i >= lead + count
+                        ? const SizedBox.shrink()
+                        : _dayCell(
+                            DateTime(_month.year, _month.month, i - lead + 1),
+                            today,
+                          ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
   }
 
   Widget _dayCell(DateTime day, DateTime today) {
     final mark = dayMark(_logs, day);
     final isToday = day == today;
+    final selected = day == _selected;
+    final hasNotes = (_notes[dayKey(day)] ?? const []).isNotEmpty;
+    final id = '${day.year}-${day.month}-${day.day}';
+    final (fill, edge, ink) = selected
+        ? (DayColors.selected, DayColors.selectedEdge, Colors.white)
+        : isToday
+        ? (DayColors.today, DayColors.todayEdge, Pixel.ink)
+        : day.isBefore(today)
+        ? (DayColors.past, DayColors.pastEdge, Pixel.muted)
+        : (DayColors.upcoming, DayColors.upcomingEdge, Pixel.cream);
     return Padding(
       padding: const EdgeInsets.all(2),
-      child: GestureDetector(
-        key: Key('day-${day.year}-${day.month}-${day.day}'),
-        onTap: () => _openDay(day),
-        child: Container(
-          key: isToday ? const Key('today') : null,
-          decoration: BoxDecoration(
-            color: Pixel.panel,
-            border: Border.all(
-              color: isToday ? Pixel.gold : Pixel.edge,
-              width: isToday ? 3 : 2,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: GestureDetector(
+          key: Key('day-$id'),
+          onTap: () => _openDay(day),
+          child: Container(
+            key: isToday ? const Key('today') : null,
+            decoration: BoxDecoration(
+              color: fill,
+              border: Border.all(color: edge, width: selected ? 3 : 2),
             ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text('${day.day}', style: const TextStyle(fontSize: 14)),
-              if (mark == true)
-                const PixelIcon(
-                  Icons.check_circle,
-                  size: 14,
-                  color: Pixel.green,
-                )
-              else if (mark == false)
-                const PixelIcon(Icons.cancel, size: 14, color: Pixel.red),
-            ],
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Today keeps a gold strip while it is selected.
+                if (selected && isToday)
+                  const Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 4,
+                    child: ColoredBox(color: DayColors.today),
+                  ),
+                if (hasNotes)
+                  Positioned(
+                    top: 2,
+                    right: 2,
+                    child: Container(
+                      key: Key('note-mark-$id'),
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: Pixel.pink,
+                        border: Border.all(color: Pixel.ink),
+                      ),
+                    ),
+                  ),
+                Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${day.day}',
+                          style: TextStyle(fontSize: 17, height: 1, color: ink),
+                        ),
+                        if (mark != null)
+                          Container(
+                            margin: const EdgeInsets.only(top: 1),
+                            color: isToday && !selected ? Pixel.ink : null,
+                            child: PixelIcon(
+                              mark ? Icons.check_circle : Icons.cancel,
+                              size: 16,
+                              color: mark ? Pixel.green : Pixel.red,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -255,31 +410,27 @@ class _DaySheet extends StatefulWidget {
   const _DaySheet({
     required this.day,
     required this.logs,
-    required this.note,
-    required this.onAdd,
+    required this.notes,
     required this.onEdit,
-    required this.onNote,
+    required this.onDelete,
+    required this.onNotes,
   });
 
   final DateTime day;
-  final List<FeedLog> logs;
-  final String note;
-  final VoidCallback onAdd;
-  final ValueChanged<FeedLog> onEdit;
-  final ValueChanged<String> onNote;
+  final List<FeedLog> Function() logs;
+  final List<String> Function() notes;
+  final Future<void> Function(FeedLog? log) onEdit;
+  final Future<void> Function(FeedLog log) onDelete;
+  final Future<void> Function(List<String> notes) onNotes;
 
   @override
   State<_DaySheet> createState() => _DaySheetState();
 }
 
 class _DaySheetState extends State<_DaySheet> {
-  late final TextEditingController _note;
-
-  @override
-  void initState() {
-    super.initState();
-    _note = TextEditingController(text: widget.note);
-  }
+  final _note = TextEditingController();
+  int? _editing;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -287,59 +438,263 @@ class _DaySheetState extends State<_DaySheet> {
     super.dispose();
   }
 
+  Future<void> _then(Future<void> work) async {
+    await work;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _save() async {
+    final text = _note.text.trim();
+    if (text.isEmpty || _saving) return;
+    setState(() => _saving = true);
+    final notes = [...widget.notes()];
+    final editing = _editing;
+    if (editing != null && editing < notes.length) {
+      notes[editing] = text;
+    } else {
+      notes.add(text);
+    }
+    await widget.onNotes(notes);
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _remove(int index) async {
+    final notes = [...widget.notes()]..removeAt(index);
+    if (_editing == index) {
+      _editing = null;
+      _note.clear();
+    } else if (_editing != null && _editing! > index) {
+      _editing = _editing! - 1;
+    }
+    await _then(widget.onNotes(notes));
+  }
+
+  Widget _heading(IconData icon, String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      children: [
+        PixelIcon(icon, size: 20, color: Pixel.goldLight),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(fontSize: 21, color: Pixel.goldLight),
+          ),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
+    final logs = widget.logs();
+    final notes = widget.notes();
+    final day = widget.day;
     return Padding(
-      padding: EdgeInsets.only(
-        left: 12,
-        right: 12,
-        top: 12,
-        bottom: 12 + MediaQuery.viewInsetsOf(context).bottom,
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Container(
+        key: const Key('day-sheet'),
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+        ),
+        decoration: const PixelFill(frame: Pixel.edgeLight, width: 4),
+        child: Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  color: Pixel.selected,
+                  padding: const EdgeInsets.only(left: 12),
+                  child: Row(
+                    children: [
+                      const PixelIcon(Icons.calendar_month),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '${day.month}/${day.day}/${day.year}',
+                          style: const TextStyle(fontSize: 24),
+                        ),
+                      ),
+                      IconButton(
+                        key: const Key('close-day'),
+                        tooltip: 'Close',
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const PixelIcon(Icons.close),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _heading(Icons.flag, 'Feeding Result'),
+                        if (logs.isEmpty)
+                          FilledButton.icon(
+                            key: const Key('add-log'),
+                            onPressed: () => _then(widget.onEdit(null)),
+                            icon: const PixelIcon(Icons.add),
+                            label: const Text('Add Feeding Result'),
+                          )
+                        else
+                          for (final log in logs) _result(log),
+                        const SizedBox(height: 14),
+                        _heading(Icons.sticky_note_2, 'Notes'),
+                        if (notes.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 10),
+                            child: Text(
+                              'No notes for this day.',
+                              style: TextStyle(color: Pixel.muted),
+                            ),
+                          ),
+                        for (final (i, note) in notes.indexed) _noteRow(i, note),
+                        const SizedBox(height: 4),
+                        TextField(
+                          key: const Key('day-note'),
+                          controller: _note,
+                          decoration: InputDecoration(
+                            labelText: _editing == null
+                                ? 'New Note'
+                                : 'Edit Note',
+                          ),
+                          minLines: 1,
+                          maxLines: 4,
+                          onChanged: (_) => setState(() {}),
+                        ),
+                        const SizedBox(height: 10),
+                        FilledButton.icon(
+                          key: const Key('save-day-note'),
+                          onPressed: _saving || _note.text.trim().isEmpty
+                              ? null
+                              : _save,
+                          icon: const PixelIcon(Icons.save),
+                          label: const Text('Save Note'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _result(FeedLog log) {
+    final color = log.success ? Pixel.green : Pixel.red;
+    return Container(
+      key: Key('log-${log.id}'),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(8),
+      decoration: PixelFill(
+        fill: log.success ? PixelFill.tint(color, 0.25) : Pixel.failFill,
+        frame: color,
       ),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '${widget.day.month}/${widget.day.day}/${widget.day.year}',
-            style: const TextStyle(fontSize: 22),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            key: const Key('day-note'),
-            controller: _note,
-            decoration: const InputDecoration(labelText: 'Day Note'),
-            minLines: 1,
-            maxLines: 3,
-          ),
-          const SizedBox(height: 8),
-          FilledButton(
-            key: const Key('save-day-note'),
-            onPressed: () => widget.onNote(_note.text),
-            child: const Text('Save Note'),
-          ),
-          const SizedBox(height: 8),
-          if (widget.logs.isEmpty)
-            const Text('No logs for this day.')
-          else
-            for (final log in widget.logs)
-              ListTile(
-                key: Key('log-${log.id}'),
-                contentPadding: EdgeInsets.zero,
-                title: Text(log.success ? 'Success' : 'Fail'),
-                subtitle: Text(
-                  [
-                    formatClockTime(log.at),
-                    if (log.note.isNotEmpty) log.note,
-                  ].join(' · '),
-                ),
-                onTap: () => widget.onEdit(log),
+          Row(
+            children: [
+              PixelIcon(
+                log.success ? Icons.check_circle : Icons.cancel,
+                color: color,
+                size: 28,
               ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      log.success ? 'Success' : 'Fail',
+                      style: const TextStyle(fontSize: 22),
+                    ),
+                    Text(
+                      formatClockTime(log.at),
+                      style: const TextStyle(fontSize: 16),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (log.note.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            FoodText(log.note),
+          ],
           const SizedBox(height: 8),
-          FilledButton(
-            key: const Key('add-log'),
-            onPressed: widget.onAdd,
-            child: const Text('Add Log'),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: Key('edit-log-${log.id}'),
+                  onPressed: () => _then(widget.onEdit(log)),
+                  icon: const PixelIcon(Icons.edit, size: 18),
+                  label: const Text('Edit'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: Key('delete-log-${log.id}'),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Pixel.red, width: 3),
+                  ),
+                  onPressed: () => _then(widget.onDelete(log)),
+                  icon: const PixelIcon(Icons.delete, size: 18),
+                  label: const Text('Delete'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _noteRow(int index, String note) {
+    return Container(
+      key: Key('note-$index'),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(left: 10),
+      decoration: PixelFill(
+        fill: index.isEven ? Pixel.panelAlt : Pixel.bar,
+        frame: _editing == index ? Pixel.goldLight : Pixel.edge,
+        width: 2,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: FoodText(note),
+            ),
+          ),
+          IconButton(
+            key: Key('edit-note-$index'),
+            tooltip: 'Edit Note',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() {
+              _editing = index;
+              _note.text = note;
+            }),
+            icon: const PixelIcon(Icons.edit, size: 18),
+          ),
+          IconButton(
+            key: Key('delete-note-$index'),
+            tooltip: 'Delete Note',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _remove(index),
+            icon: const PixelIcon(Icons.delete, size: 18, color: Pixel.red),
           ),
         ],
       ),
@@ -417,7 +772,9 @@ class _LogEditorState extends State<_LogEditor> {
   @override
   Widget build(BuildContext context) {
     return PixelDialog(
-      title: Text(widget.existing == null ? 'Add Log' : 'Edit Log'),
+      title: Text(
+        widget.existing == null ? 'Add Feeding Result' : 'Edit Feeding Result',
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -427,8 +784,9 @@ class _LogEditorState extends State<_LogEditor> {
                 child: PixelToggle(
                   key: const Key('log-success'),
                   on: _success,
+                  color: Pixel.green,
                   onTap: () => setState(() => _success = true),
-                  child: const Text('Success'),
+                  child: const Text('Success', textAlign: TextAlign.center),
                 ),
               ),
               const SizedBox(width: 8),
@@ -438,7 +796,7 @@ class _LogEditorState extends State<_LogEditor> {
                   on: !_success,
                   onTap: () => setState(() => _success = false),
                   color: Pixel.red,
-                  child: const Text('Fail'),
+                  child: const Text('Fail', textAlign: TextAlign.center),
                 ),
               ),
             ],

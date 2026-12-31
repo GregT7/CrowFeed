@@ -3,6 +3,7 @@ import 'package:crowfeed/days/feed_log.dart';
 import 'package:crowfeed/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
@@ -19,7 +20,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     var logs = [...?seed];
-    var notes = <String, String>{};
+    var notes = <String, List<String>>{};
     await tester.pumpWidget(
       MaterialApp(
         theme: pixelTheme(),
@@ -32,6 +33,30 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+  }
+
+  String stat(WidgetTester tester, String label) => tester
+      .widgetList<PixelStat>(find.byType(PixelStat))
+      .firstWhere((stat) => stat.label == label)
+      .value;
+
+  Color? fill(WidgetTester tester, int day) {
+    final box = tester.widget<Container>(
+      find
+          .descendant(
+            of: find.byKey(Key('day-2026-12-$day')),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    return (box.decoration as BoxDecoration).color;
+  }
+
+  Future<void> press(WidgetTester tester, Finder target) async {
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
     await tester.pumpAndSettle();
   }
 
@@ -79,25 +104,57 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Days Fed: 2 / 30'), findsOneWidget);
-    expect(find.text('Successes: 1    Fails: 1'), findsOneWidget);
-    expect(find.text('Attempted Fed: 7%'), findsOneWidget);
-    expect(find.text('Success: 50%    Fail: 50%'), findsOneWidget);
+    expect(stat(tester, 'Days Fed:'), '2 / 30');
+    expect(stat(tester, 'Attempted Fed:'), '7%');
+    expect(stat(tester, 'Successes:'), '1 (50%)');
+    expect(stat(tester, 'Fails:'), '1 (50%)');
+    expect(fill(tester, 29), DayColors.past);
+    expect(fill(tester, 30), DayColors.today);
+    expect(fill(tester, 31), DayColors.upcoming);
+    await press(tester, find.byKey(const Key('day-2026-12-10')));
+    await press(tester, find.byKey(const Key('close-day')));
+    expect(find.byKey(const Key('day-sheet')), findsNothing);
+    expect(fill(tester, 10), DayColors.selected);
+  });
+
+  testWidgets('extra saved results stay until deleted', (tester) async {
+    await open(
+      tester,
+      seed: [
+        FeedLog(id: 'a', at: DateTime(2026, 12, 2, 8), success: true),
+        FeedLog(id: 'b', at: DateTime(2026, 12, 2, 18), success: false),
+      ],
+    );
+    await press(tester, find.byKey(const Key('day-2026-12-2')));
+    expect(find.byKey(const Key('log-a')), findsOneWidget);
+    expect(find.byKey(const Key('log-b')), findsOneWidget);
+    expect(find.byKey(const Key('add-log')), findsNothing);
+    for (final id in ['a', 'b']) {
+      await press(tester, find.byKey(Key('delete-log-$id')));
+      await press(tester, find.byKey(const Key('confirm-delete-log')));
+      expect(find.byKey(Key('log-$id')), findsNothing);
+    }
+    expect(find.byKey(const Key('add-log')), findsOneWidget);
   });
 
   testWidgets('tapping a day adds and edits a feeding log', (tester) async {
     await open(tester);
     await tester.tap(find.byKey(const Key('day-2026-12-30')));
     await tester.pumpAndSettle();
-    expect(find.text('No logs for this day.'), findsOneWidget);
+    expect(find.text('Feeding Result'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Feeding Result')).dy,
+      lessThan(tester.getTopLeft(find.text('Notes')).dy),
+    );
     await tester.tap(find.byKey(const Key('add-log')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('log-note')), 'tray peanuts');
     await tester.tap(find.byKey(const Key('save-log')));
     await tester.pumpAndSettle();
     expect(find.text('Success'), findsWidgets);
-    expect(find.textContaining('tray peanuts'), findsOneWidget);
-    await tester.tap(find.text('Success').last);
+    expect(find.textContaining('peanuts', findRichText: true), findsOneWidget);
+    expect(find.byKey(const Key('add-log')), findsNothing);
+    await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('log-fail')));
     await tester.pumpAndSettle();
@@ -105,8 +162,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Fail'), findsOneWidget);
 
-    await tester.tapAt(const Offset(5, 5));
-    await tester.pumpAndSettle();
+    await press(tester, find.byKey(const Key('close-day')));
     expect(
       find.descendant(
         of: find.byKey(const Key('day-2026-12-30')),
@@ -114,8 +170,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Days Fed: 1 / 30'), findsOneWidget);
-    expect(find.text('Success: 0%    Fail: 100%'), findsOneWidget);
+    expect(stat(tester, 'Days Fed:'), '1 / 30');
+    expect(stat(tester, 'Fails:'), '1 (100%)');
   });
 
   testWidgets('month change updates the grid and stats', (tester) async {
@@ -126,13 +182,13 @@ void main() {
       ],
     );
     expect(find.text('December 2026'), findsOneWidget);
-    expect(find.text('Days Fed: 0 / 30'), findsOneWidget);
+    expect(stat(tester, 'Days Fed:'), '0 / 30');
     await tester.tap(find.byTooltip('Previous Month'));
     await tester.pumpAndSettle();
     expect(find.text('November 2026'), findsOneWidget);
     expect(find.byKey(const Key('day-2026-11-4')), findsOneWidget);
     expect(find.byKey(const Key('today')), findsNothing);
-    expect(find.text('Days Fed: 1 / 30'), findsOneWidget);
+    expect(stat(tester, 'Days Fed:'), '1 / 30');
     await tester.tap(find.byTooltip('Next Month'));
     await tester.pumpAndSettle();
     expect(find.text('December 2026'), findsOneWidget);
@@ -144,7 +200,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     var logs = <FeedLog>[];
-    var notes = <String, String>{};
+    var notes = <String, List<String>>{};
     Future<void> show() async {
       await tester.pumpWidget(
         MaterialApp(
@@ -162,19 +218,28 @@ void main() {
     }
 
     await show();
-    await tester.tap(find.byKey(const Key('day-2026-12-30')));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('day-note')), 'first tray day');
-    await tester.tap(find.byKey(const Key('save-day-note')));
-    await tester.pumpAndSettle();
-    expect(notes['2026-12-30'], 'first tray day');
+    final day = find.byKey(const Key('day-2026-12-30'));
+    expect(find.byKey(const Key('note-mark-2026-12-30')), findsNothing);
+    for (final text in ['first tray day', 'second note']) {
+      await press(tester, day);
+      await tester.enterText(find.byKey(const Key('day-note')), text);
+      await tester.pump();
+      await press(tester, find.byKey(const Key('save-day-note')));
+      expect(find.byKey(const Key('day-sheet')), findsNothing);
+      expect(find.text('Note saved'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+    }
+    expect(notes['2026-12-30'], ['first tray day', 'second note']);
+    expect(find.byKey(const Key('note-mark-2026-12-30')), findsOneWidget);
 
-    await tester.tapAt(const Offset(5, 5));
-    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
     await show();
-    await tester.tap(find.byKey(const Key('day-2026-12-30')));
-    await tester.pumpAndSettle();
+    await press(tester, day);
     expect(find.text('first tray day'), findsOneWidget);
+    expect(find.text('second note'), findsOneWidget);
+    await press(tester, find.byKey(const Key('delete-note-0')));
+    expect(notes['2026-12-30'], ['second note']);
   });
 
   testWidgets('logs persist on the phone', (tester) async {
@@ -192,8 +257,15 @@ void main() {
   });
 
   testWidgets('day notes persist on the phone', (tester) async {
-    await saveDayNotes({'2026-12-30': 'kept note'});
+    await SharedPreferencesAsync().setString(
+      'day_notes',
+      '{"2026-12-29":"old note"}',
+    );
+    expect((await loadDayNotes())['2026-12-29'], ['old note']);
+    await saveDayNotes({
+      '2026-12-30': ['kept note', 'another'],
+    });
     final loaded = await loadDayNotes();
-    expect(loaded['2026-12-30'], 'kept note');
+    expect(loaded['2026-12-30'], ['kept note', 'another']);
   });
 }
