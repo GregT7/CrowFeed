@@ -46,6 +46,7 @@ class HealthScreen extends StatefulWidget {
 class _HealthScreenState extends State<HealthScreen> {
   static const _firstLimit = 5;
   static const _moreLimit = 10;
+  static const _motion = Duration(milliseconds: 250);
 
   final _cache = AppCache.instance;
   String _savedAddress = '';
@@ -138,10 +139,8 @@ class _HealthScreenState extends State<HealthScreen> {
 
   Future<void> _onPartTap(PartHealth part) async {
     if (_openPart == part.name) {
-      setState(() {
-        _openPart = null;
-        _partLogs = const [];
-      });
+      // The logs stay in place while the panel folds away.
+      setState(() => _openPart = null);
       return;
     }
     setState(() {
@@ -162,7 +161,7 @@ class _HealthScreenState extends State<HealthScreen> {
         machine,
         LogQuery(part: part, limit: '$limit'),
       );
-      if (!mounted || _openPart != part) return;
+      if (!mounted || _openPart != part || limit < _logLimit) return;
       setState(() {
         _partLogs = events;
         _logLimit = limit;
@@ -175,6 +174,14 @@ class _HealthScreenState extends State<HealthScreen> {
         _logsLoading = false;
       });
     }
+  }
+
+  void _showLess() {
+    setState(() {
+      _logLimit = _firstLimit;
+      _partLogs = _partLogs.take(_firstLimit).toList();
+      _logsLoading = false;
+    });
   }
 
   @override
@@ -204,13 +211,17 @@ class _HealthScreenState extends State<HealthScreen> {
       return ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          ListTile(
-            leading: const PixelIcon(Icons.cancel, color: Pixel.red),
-            title: Text(error),
-            subtitle: _machine == null
-                ? null
-                : Text(_savedAddress.trim().isEmpty ? '' : _savedAddress),
-            onTap: _reload,
+          PixelTile(
+            border: Pixel.red,
+            fill: Pixel.failFill,
+            child: ListTile(
+              leading: const PixelIcon(Icons.cancel, color: Pixel.red),
+              title: Text(error),
+              subtitle: _machine == null
+                  ? null
+                  : Text(_savedAddress.trim().isEmpty ? '' : _savedAddress),
+              onTap: _reload,
+            ),
           ),
         ],
       );
@@ -226,6 +237,7 @@ class _HealthScreenState extends State<HealthScreen> {
         for (final part in parts) ...[
           PixelTile(
             border: part.ok ? Pixel.edge : Pixel.red,
+            fill: part.ok ? Pixel.panel : Pixel.failFill,
             child: ListTile(
               key: Key('health-${part.name}'),
               leading: PixelIcon(
@@ -235,7 +247,10 @@ class _HealthScreenState extends State<HealthScreen> {
                 size: 32,
               ),
               title: Text(partTitle(part.name)),
-              subtitle: Text(part.detail),
+              subtitle: Text(
+                part.detail,
+                style: part.ok ? null : const TextStyle(color: Pixel.cream),
+              ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -244,48 +259,107 @@ class _HealthScreenState extends State<HealthScreen> {
                     color: part.ok ? Pixel.green : Pixel.red,
                   ),
                   const SizedBox(width: 8),
-                  PixelIcon(
-                    _openPart == part.name
-                        ? Icons.expand_less
-                        : Icons.expand_more,
+                  AnimatedRotation(
+                    key: Key('health-arrow-${part.name}'),
+                    turns: _openPart == part.name ? 0.5 : 0,
+                    duration: _motion,
+                    curve: Curves.easeInOut,
+                    child: const PixelIcon(Icons.expand_more),
                   ),
                 ],
               ),
               onTap: () => _onPartTap(part),
             ),
           ),
-          if (_openPart == part.name) _partLogPanel(part.name),
+          AnimatedSwitcher(
+            duration: _motion,
+            switchInCurve: Curves.easeInOut,
+            switchOutCurve: Curves.easeInOut,
+            transitionBuilder: (child, animation) => SizeTransition(
+              sizeFactor: animation,
+              alignment: Alignment.topCenter,
+              child: FadeTransition(opacity: animation, child: child),
+            ),
+            child: _openPart == part.name
+                ? _partLogPanel(part.name)
+                : const SizedBox(width: double.infinity),
+          ),
         ],
       ],
     );
   }
 
   Widget _partLogPanel(String part) {
-    return Padding(
+    return Container(
       key: Key('health-logs-$part'),
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_logsLoading) const LinearProgressIndicator(),
-          if (!_logsLoading && _partLogs.isEmpty)
-            const Text('No logs for this part.'),
-          for (final event in _partLogs)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text(
-                '${titleCase(event.eventType)}'
-                '${event.details.isEmpty ? '' : ' · ${event.details}'}',
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+      padding: const EdgeInsets.all(8),
+      decoration: const PixelFill(fill: Pixel.field, sunken: true),
+      child: AnimatedSize(
+        duration: _motion,
+        curve: Curves.easeInOut,
+        alignment: Alignment.topCenter,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_logsLoading) const LinearProgressIndicator(),
+            if (!_logsLoading && _partLogs.isEmpty)
+              const Text('No logs for this part.'),
+            for (final (i, event) in _partLogs.indexed)
+              Container(
+                color: i.isEven ? Pixel.panel : Pixel.panelAlt,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 10,
+                      children: [
+                        Text(
+                          formatTimestamp(event.timestamp),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: Pixel.muted,
+                          ),
+                        ),
+                        if (event.session != null)
+                          Text(
+                            'Session ${event.session}',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              color: Pixel.goldLight,
+                            ),
+                          ),
+                      ],
+                    ),
+                    FoodText(
+                      '${titleCase(event.eventType)}'
+                      '${event.details.isEmpty ? '' : ' · ${event.details}'}',
+                      style: const TextStyle(fontSize: 17),
+                    ),
+                  ],
+                ),
               ),
+            Wrap(
+              alignment: WrapAlignment.center,
+              children: [
+                TextButton(
+                  key: Key('health-expand-$part'),
+                  onPressed: _logsLoading
+                      ? null
+                      : () => _loadPartLogs(part, _logLimit + _moreLimit),
+                  child: const Text('Show More Logs'),
+                ),
+                if (_logLimit > _firstLimit)
+                  TextButton(
+                    key: Key('health-less-$part'),
+                    onPressed: _showLess,
+                    child: const Text('Show Less Logs'),
+                  ),
+              ],
             ),
-          TextButton(
-            key: Key('health-expand-$part'),
-            onPressed: _logsLoading
-                ? null
-                : () => _loadPartLogs(part, _logLimit + _moreLimit),
-            child: const Text('Show More Logs'),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -1,8 +1,10 @@
 import 'package:crowfeed/cache.dart';
+import 'package:crowfeed/format.dart';
 import 'package:crowfeed/health/health_screen.dart';
 import 'package:crowfeed/health/parts_health.dart';
 import 'package:crowfeed/live_view/machine_address.dart';
 import 'package:crowfeed/logs/logs_client.dart';
+import 'package:crowfeed/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -91,6 +93,10 @@ void main() {
     expect(find.byIcon(Icons.cancel), findsOneWidget);
     expect(find.byIcon(Icons.monitor), findsOneWidget);
     expect(find.byIcon(Icons.precision_manufacturing), findsOneWidget);
+    expect(
+      tester.widgetList<PixelTile>(find.byType(PixelTile)).map((t) => t.fill),
+      [Pixel.panel, Pixel.failFill],
+    );
 
     await tester.tap(find.byTooltip('Run the Health Check Again'));
     await tester.pumpAndSettle();
@@ -137,11 +143,42 @@ void main() {
     expect(find.byKey(const Key('health-logs-camera')), findsOneWidget);
     expect(find.textContaining('Health Check'), findsNWidgets(5));
     expect(logs.lastLimit, '5');
+    expect(find.text('Session 3'), findsNWidgets(5));
+    expect(
+      find.text(formatTimestamp('2026-12-29T00:00:00+00:00')),
+      findsNWidgets(5),
+    );
+    expect(find.text('Show Less Logs'), findsNothing);
+    double turns() => tester
+        .widget<AnimatedRotation>(find.byKey(const Key('health-arrow-camera')))
+        .turns;
+    expect(turns(), 0.5);
 
-    await tester.tap(find.byKey(const Key('health-expand-camera')));
+    final more = find.byKey(const Key('health-expand-camera'));
+    await tester.ensureVisible(more);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
     await tester.pumpAndSettle();
     expect(logs.lastLimit, '15');
     expect(find.textContaining('Health Check'), findsNWidgets(8));
+
+    final less = find.byKey(const Key('health-less-camera'));
+    await tester.ensureVisible(less);
+    await tester.pumpAndSettle();
+    await tester.tap(less);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Health Check'), findsNWidgets(5));
+    expect(find.text('Show Less Logs'), findsNothing);
+
+    final row = find.byKey(const Key('health-camera'));
+    await tester.scrollUntilVisible(row, -200);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(turns(), 0);
+    expect(find.byKey(const Key('health-logs-camera')), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('health-logs-camera')), findsNothing);
   });
 }
 
@@ -160,6 +197,7 @@ class _FakeLogs extends LogsClient {
           'timestamp': '2026-12-29T00:00:00+00:00',
           'event_type': 'health_check',
           'part': query.part,
+          'session_number': 3,
           'detail': 'camera working $i',
         }),
     ];

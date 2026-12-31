@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import json
 import re
 import sqlite3
@@ -178,7 +179,19 @@ class Store:
             from live_view.logs import event_matches_part
 
             events = [event for event in events if event_matches_part(event, wanted)]
-        return events[:cap]
+        events = events[:cap]
+        if events:
+            with self._lock:
+                starts = [
+                    row[0]
+                    for row in self._conn.execute(
+                        "SELECT id FROM events WHERE event_type = 'session_start' ORDER BY id"
+                    )
+                ]
+            # Derived on read, so events logged before this existed get one too.
+            for event in events:
+                event["session_number"] = bisect.bisect_right(starts, event["id"]) or None
+        return events
 
     def latest_stats(self) -> Optional[dict]:
         with self._lock:

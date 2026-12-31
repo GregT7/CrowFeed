@@ -22,8 +22,12 @@ class LogEvent {
     required this.eventType,
     required this.details,
     this.part = '',
+    this.session,
     this.raw = const {},
   });
+
+  /// The game session this event happened in, when known.
+  final int? session;
 
   final String timestamp;
   final String eventType;
@@ -55,7 +59,9 @@ class LogEvent {
         foodList.map((food) => titleCase('$food')).join(', '),
       if (rolls != null) '$rolls Rolls Left',
     ];
+    final session = json['session_number'];
     return LogEvent(
+      session: session is num && session > 0 ? session.toInt() : null,
       timestamp: '${json['timestamp'] ?? ''}',
       eventType: type,
       part: part,

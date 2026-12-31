@@ -139,6 +139,11 @@ def main() -> int:
             check("range with offsets", [event["event_type"] for event in hits] == ["b"], str(hits))
             hits = ranged.query_events(until="2026-12-29T10:30:00Z")
             check("filter until", [event["event_type"] for event in hits] == ["a"], str(hits))
+            check("no session before the first", hits and hits[0]["session_number"] is None, str(hits))
+            for hour, kind in ((13, "session_start"), (14, "d"), (15, "session_start"), (16, "d")):
+                ranged.insert_event({"timestamp": f"2026-12-29T{hour}:00:00+00:00", "event_type": kind})
+            hits = ranged.query_events(event_type="d")
+            check("derived session numbers", [event["session_number"] for event in hits] == [2, 1], str(hits))
         finally:
             ranged.close()
 
