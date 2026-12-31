@@ -82,7 +82,7 @@ void main() {
 
     await openTab(tester, 'Logs');
     expect(find.widgetWithText(AppBar, 'Logs'), findsOneWidget);
-    expect(find.text('Temperature: —'), findsOneWidget);
+    expect(find.byKey(const Key('pi-stats')), findsNothing);
     expect(find.text('Apply Filters'), findsOneWidget);
 
     await openTab(tester, 'Days');

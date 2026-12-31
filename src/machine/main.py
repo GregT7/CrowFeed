@@ -228,11 +228,9 @@ class CrowFeedApp:
         log_path = _log_path(self.config)
         self.store = Store(_db_path(self.config, log_path))
         self.log = EventLog(log_path, store=self.store)
-        mock_stats = True if self.mock else None
         self.stats = StatsSampler(
             self.store,
             interval_s=float(self.config.get("stats_interval_s", 5)),
-            mock=mock_stats,
         )
         self.stats.start()
         self.controller = RoundController(

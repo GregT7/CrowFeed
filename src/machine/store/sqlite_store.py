@@ -58,11 +58,52 @@ def normalize_timestamp(value: str) -> str:
         return raw
 
 
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _title_case(value: Any) -> str:
+    return " ".join(word[0].upper() + word[1:] for word in re.split(r"[_\s]+", _text(value)) if word)
+
+
+def visible_text(event: dict) -> tuple[str, str, str]:
+    """The Event, Part, and Details cells, built like LogEvent in the phone app."""
+    extras = event.get("extras") if isinstance(event.get("extras"), dict) else {}
+
+    def field(name: str) -> Any:
+        value = event.get(name)
+        return extras.get(name) if value is None else value
+
+    kind = _text(event.get("event_type"))
+    foods = event.get("foods_dispensed")
+    foods = foods if isinstance(foods, list) else []
+    part = _text(field("part"))
+    if not part:
+        if kind == "dispense" or foods:
+            part = "servo"
+        elif kind in ("locked_press", "stopped_press"):
+            part = "button"
+    bits = []
+    ok = field("ok")
+    if isinstance(ok, bool):
+        bits.append("OK" if ok else "Failed")
+    detail = _text(field("detail"))
+    if detail:
+        bits.append(detail)
+    if foods:
+        bits.append(", ".join(_title_case(food) for food in foods))
+    rolls = field("rolls_left")
+    if rolls is not None:
+        bits.append(f"{_text(rolls)} Rolls Left")
+    return _title_case(kind), _title_case(part), ", ".join(bits)
+
+
 def _matches_text(event: dict, needle: str) -> bool:
-    if needle in json.dumps(event).lower():
-        return True
-    readable = str(event.get("event_type") or "").lower().replace("_", " ")
-    return needle in readable
+    return any(needle in cell.lower() for cell in visible_text(event))
 
 
 def _dumps(value: Any) -> str:
@@ -90,6 +131,10 @@ class Store:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.executescript(SCHEMA)
+            columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(stats)")}
+            for column in ("wifi", "ip"):
+                if column not in columns:
+                    self._conn.execute(f"ALTER TABLE stats ADD COLUMN {column} TEXT")
             self._conn.commit()
 
     def close(self) -> None:
@@ -132,14 +177,16 @@ class Store:
         timestamp: str,
         temperature_c: Optional[float],
         free_memory_bytes: Optional[int],
+        wifi: Optional[str] = None,
+        ip: Optional[str] = None,
     ) -> None:
         with self._lock:
             self._conn.execute(
                 """
-                INSERT INTO stats (timestamp, temperature_c, free_memory_bytes)
-                VALUES (?, ?, ?)
+                INSERT INTO stats (timestamp, temperature_c, free_memory_bytes, wifi, ip)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (timestamp, temperature_c, free_memory_bytes),
+                (timestamp, temperature_c, free_memory_bytes, wifi, ip),
             )
             self._conn.commit()
 
@@ -196,15 +243,11 @@ class Store:
     def latest_stats(self) -> Optional[dict]:
         with self._lock:
             row = self._conn.execute(
-                "SELECT timestamp, temperature_c, free_memory_bytes FROM stats ORDER BY id DESC LIMIT 1"
+                "SELECT timestamp, temperature_c, free_memory_bytes, wifi, ip FROM stats ORDER BY id DESC LIMIT 1"
             ).fetchone()
         if row is None:
             return None
-        return {
-            "timestamp": row["timestamp"],
-            "temperature_c": row["temperature_c"],
-            "free_memory_bytes": row["free_memory_bytes"],
-        }
+        return dict(row)
 
     def _event_from_row(self, row: sqlite3.Row) -> dict:
         extras = _loads(row["extras"], {})

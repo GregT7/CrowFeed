@@ -71,7 +71,7 @@ class LogEvent {
   }
 }
 
-/// Latest temperature and free memory from GET /logs/stats.
+/// Latest Pi readings from GET /logs/stats.
 class LogStats {
   const LogStats({
     this.temperatureC,
@@ -79,7 +79,14 @@ class LogStats {
     this.timestamp,
     this.hostname,
     this.model,
+    this.isPi = false,
+    this.wifi,
+    this.ip,
   });
+
+  final bool isPi;
+  final String? wifi;
+  final String? ip;
 
   final double? temperatureC;
   final int? freeMemoryBytes;
@@ -96,6 +103,9 @@ class LogStats {
       timestamp: json['timestamp'] as String?,
       hostname: json['hostname'] as String?,
       model: json['model'] as String?,
+      isPi: json['is_pi'] == true,
+      wifi: json['wifi'] as String?,
+      ip: json['ip'] as String?,
     );
   }
 
@@ -154,6 +164,9 @@ class LogSnapshot {
     'timestamp': stats.timestamp,
     'hostname': stats.hostname,
     'model': stats.model,
+    'is_pi': stats.isPi,
+    'wifi': stats.wifi,
+    'ip': stats.ip,
   };
 
   factory LogSnapshot.fromJson(Map<String, dynamic> json) {

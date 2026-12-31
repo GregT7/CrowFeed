@@ -41,6 +41,9 @@ class FakeLogsClient extends LogsClient {
     }),
   ];
   LogStats stats = const LogStats(
+    isPi: true,
+    wifi: 'CrowFeed',
+    ip: '10.42.0.1',
     temperatureC: 42.0,
     freeMemoryBytes: 256 * 1024 * 1024,
     timestamp: '2026-12-29T00:00:00+00:00',
@@ -154,8 +157,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.widgetWithText(AppBar, 'Logs'), findsOneWidget);
-    expect(find.text('Temperature: 42.0 °C'), findsOneWidget);
-    expect(find.text('Memory: 256 MB free'), findsOneWidget);
+    expect(
+      {
+        for (final stat in tester.widgetList<PixelStat>(find.byType(PixelStat)))
+          stat.label: stat.value,
+      },
+      {
+        'Temperature': '42.0 °C',
+        'Memory': '256 MB free',
+        'Wi-Fi': 'CrowFeed',
+        'IP Address': '10.42.0.1',
+      },
+    );
     expect(find.text('Round Win'), findsOneWidget);
     expect(find.text('Apply Filters'), findsOneWidget);
 
@@ -198,6 +211,7 @@ void main() {
       ...client.events,
     ];
     client.stats = const LogStats(
+      isPi: true,
       temperatureC: 43.5,
       freeMemoryBytes: 128 * 1024 * 1024,
       timestamp: '2026-12-29T00:02:00+00:00',
@@ -207,12 +221,16 @@ void main() {
     await tester.pump();
 
     expect(find.text('Dispense'), findsWidgets);
-    expect(find.text('Raspberry Pi'), findsOneWidget);
-    expect(find.byKey(const Key('pi-icon')), findsOneWidget);
     expect(find.textContaining('Route:'), findsNothing);
-    expect(find.text('Temperature: 43.5 °C'), findsOneWidget);
-    expect(find.text('Memory: 128 MB free'), findsOneWidget);
+    expect(find.text('43.5 °C'), findsOneWidget);
+    expect(find.text('128 MB free'), findsOneWidget);
     expect(find.text('Apply Filters'), findsOneWidget);
+
+    client.stats = const LogStats(temperatureC: 42.0);
+    client.pushLive();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('pi-stats')), findsNothing);
   });
 
   testWidgets('logs screen shows events and a part filter', (tester) async {
@@ -254,11 +272,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(client.lastQuery?.limit, '');
+    expect(client.lastQuery?.limit, '50');
     for (final header in ['Time', 'Event', 'Part', 'Details']) {
       expect(find.text(header), findsOneWidget);
     }
-    expect(find.text('Search Logs'), findsOneWidget);
+    expect(find.text('Search Event, Part, Details'), findsOneWidget);
 
     await tester.tap(find.text('Any Time'));
     await tester.pumpAndSettle();

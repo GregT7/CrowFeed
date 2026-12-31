@@ -67,7 +67,7 @@ class _LogsScreenState extends State<LogsScreen> {
   late final LogsClient _client;
   late final bool _ownsClient;
   final _text = TextEditingController();
-  final _limit = TextEditingController();
+  final _limit = TextEditingController(text: '50');
 
   String _eventType = '';
   String _part = '';
@@ -278,8 +278,10 @@ class _LogsScreenState extends State<LogsScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(12),
           children: [
-            _statsCard(),
-            const SizedBox(height: 12),
+            if (_stats case final stats? when stats.isPi) ...[
+              _statsCard(stats),
+              const SizedBox(height: 12),
+            ],
             _filters(),
             const SizedBox(height: 12),
             if (_loading) const LinearProgressIndicator(),
@@ -297,40 +299,39 @@ class _LogsScreenState extends State<LogsScreen> {
     );
   }
 
-  Widget _statsCard() {
-    final stats = _stats;
+  Widget _statsCard(LogStats stats) {
+    String known(String? value) =>
+        value == null || value.isEmpty ? 'Not Connected' : value;
     return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: const PixelFill(frame: Pixel.teal, width: 3),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      key: const Key('pi-stats'),
+      padding: const EdgeInsets.all(8),
+      decoration: const PixelFill(frame: Pixel.teal, shadow: true),
+      child: PixelGrid(
+        gap: 6,
         children: [
-          const Row(
-            children: [
-              PixelIcon(
-                Icons.memory,
-                key: Key('pi-icon'),
-                size: 20,
-                color: Pixel.goldLight,
-              ),
-              SizedBox(width: 8),
-              Text(
-                'Raspberry Pi',
-                style: TextStyle(color: Pixel.goldLight),
-              ),
-            ],
+          PixelStat(
+            icon: Icons.thermostat,
+            label: 'Temperature',
+            value: stats.temperatureLabel,
+            color: Pixel.orange,
           ),
-          const SizedBox(height: 4),
-          Text(_address.isEmpty ? 'Machine Not Connected' : 'Address: $_address'),
-          if ((stats?.hostname ?? '').isNotEmpty) Text('Hostname: ${stats!.hostname}'),
-          if ((stats?.model ?? '').isNotEmpty) Text('Model: ${stats!.model}'),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 16,
-            children: [
-              Text('Temperature: ${stats?.temperatureLabel ?? '—'}'),
-              Text('Memory: ${stats?.memoryLabel ?? '—'}'),
-            ],
+          PixelStat(
+            icon: Icons.memory,
+            label: 'Memory',
+            value: stats.memoryLabel,
+            color: Pixel.green,
+          ),
+          PixelStat(
+            icon: Icons.wifi,
+            label: 'Wi-Fi',
+            value: known(stats.wifi),
+            color: Pixel.teal,
+          ),
+          PixelStat(
+            icon: Icons.lan,
+            label: 'IP Address',
+            value: known(stats.ip),
+            color: Pixel.pink,
           ),
         ],
       ),
@@ -429,7 +430,7 @@ class _LogsScreenState extends State<LogsScreen> {
         TextField(
           controller: _text,
           decoration: const InputDecoration(
-            labelText: 'Search Logs',
+            labelText: 'Search Event, Part, Details',
             prefixIcon: PixelIcon(Icons.search),
           ),
           onSubmitted: (_) => _reload(),

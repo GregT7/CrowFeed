@@ -22,7 +22,24 @@ from mocks.mic import MockMic  # noqa: E402
 from live_view.server import create_app, shutdown_app  # noqa: E402
 from slot_game.log import EventLog  # noqa: E402
 from store.sqlite_store import Store  # noqa: E402
-from store.stats import WINDOWS_FREE_MEMORY_BYTES, WINDOWS_TEMPERATURE_C, StatsSampler, read_stats  # noqa: E402
+from unittest import mock  # noqa: E402
+
+from network.status import read_netsh, read_nmcli  # noqa: E402
+from store import stats as stats_module  # noqa: E402
+from store.stats import StatsSampler, read_stats  # noqa: E402
+
+PI_TEMPERATURE_C = 51.5
+PI_FREE_MEMORY_BYTES = 900 * 1024 * 1024
+
+
+def fake_nmcli(command):
+    if "--active" in command:
+        return "u1:802-11-wireless:wlan0:CrowFeedHotspot\nlo:loopback:lo:lo\n"
+    if "802-11-wireless.ssid" in command:
+        return "Crow\\:Net\n"
+    if "IP4.ADDRESS" in command:
+        return "10.42.0.1/24\n"
+    return ""
 
 
 def free_port() -> int:
@@ -64,9 +81,20 @@ def main() -> int:
         if not cond:
             failures.append(f"{name}: {detail}" if detail else name)
 
-    sample = read_stats(mock=True)
-    check("mock temperature", sample["temperature_c"] == WINDOWS_TEMPERATURE_C, str(sample))
-    check("mock memory", sample["free_memory_bytes"] == WINDOWS_FREE_MEMORY_BYTES, str(sample))
+    with mock.patch.object(stats_module, "is_raspberry_pi", return_value=False):
+        sample = read_stats(network=True)
+    check("no stats off a Pi", not sample["is_pi"] and sample["temperature_c"] is None, str(sample))
+    check("no memory off a Pi", sample["free_memory_bytes"] is None, str(sample))
+    found = read_nmcli(fake_nmcli)
+    check("nmcli status", found == {"wifi": "Crow:Net", "ip": "10.42.0.1"}, str(found))
+    check("netsh status", read_netsh(lambda _: "    SSID     : Home\n    BSSID    : aa\n") == "Home")
+    for patcher in (
+        mock.patch.object(stats_module, "is_raspberry_pi", return_value=True),
+        mock.patch.object(stats_module, "_pi_temperature_c", return_value=PI_TEMPERATURE_C),
+        mock.patch.object(stats_module, "_pi_free_memory_bytes", return_value=PI_FREE_MEMORY_BYTES),
+        mock.patch("network.status.network_status", return_value={"wifi": "CrowFeed", "ip": "10.42.0.1"}),
+    ):
+        patcher.start()
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
@@ -126,8 +154,10 @@ def main() -> int:
 
         readable = store.query_events(text="Round Win")
         check("filter readable name", [event["event_type"] for event in readable] == ["round_win"], str(readable))
-        raw_name = store.query_events(text="round_w")
-        check("filter raw name", [event["event_type"] for event in raw_name] == ["round_win"], str(raw_name))
+        check("hidden grid is not searched", [e["event_type"] for e in text_hits] == ["round_win"], str(text_hits))
+        check("hidden keys are not searched", store.query_events(text="remaining_stock") == [])
+        check("part is searched", [e["event_type"] for e in store.query_events(text="Servo")] == ["round_win"])
+        check("details are searched", len(store.query_events(text="8 rolls left")) == 2)
 
         ranged = Store(tmp_path / "range.sqlite")
         try:
@@ -147,13 +177,14 @@ def main() -> int:
         finally:
             ranged.close()
 
-        sampler = StatsSampler(store, interval_s=30, mock=True)
+        sampler = StatsSampler(store, interval_s=30)
         sampler.sample_once()
         latest = store.latest_stats()
         check("stats stored", latest is not None, str(latest))
         if latest:
-            check("stats temperature", latest["temperature_c"] == WINDOWS_TEMPERATURE_C, str(latest))
-            check("stats memory", latest["free_memory_bytes"] == WINDOWS_FREE_MEMORY_BYTES, str(latest))
+            check("stats temperature", latest["temperature_c"] == PI_TEMPERATURE_C, str(latest))
+            check("stats memory", latest["free_memory_bytes"] == PI_FREE_MEMORY_BYTES, str(latest))
+            check("stats network", (latest["wifi"], latest["ip"]) == ("CrowFeed", "10.42.0.1"), str(latest))
 
         from live_view.server import make_live_server
 
@@ -216,8 +247,13 @@ def main() -> int:
             )
             stats = read_json(base + "/logs/stats")
             check("GET /logs/stats ok", stats.get("ok") is True, str(stats))
-            check("GET /logs/stats temperature", stats.get("temperature_c") == WINDOWS_TEMPERATURE_C, str(stats))
-            check("GET /logs/stats memory", stats.get("free_memory_bytes") == WINDOWS_FREE_MEMORY_BYTES, str(stats))
+            check("GET /logs/stats temperature", stats.get("temperature_c") == PI_TEMPERATURE_C, str(stats))
+            check("GET /logs/stats memory", stats.get("free_memory_bytes") == PI_FREE_MEMORY_BYTES, str(stats))
+            check("GET /logs/stats network", stats.get("is_pi") and stats.get("wifi") == "CrowFeed", str(stats))
+            with http_get(base + "/logs/stream") as stream:
+                line = stream.readline().decode("utf-8")
+            streamed = json.loads(line.split(":", 1)[1])
+            check("stream network", streamed.get("ip") == "10.42.0.1" and streamed.get("is_pi"), str(streamed))
         except Exception as exc:
             failures.append(f"flask exception: {exc}")
         finally:

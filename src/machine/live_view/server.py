@@ -643,14 +643,14 @@ def create_app(
         from store.stats import read_stats
 
         store = app.config.get("CROWFEED_STORE")
-        sample = store.latest_stats() if store is not None else None
         live = read_stats()
+        if not live.get("is_pi"):
+            # Off a Pi there is nothing to report, and a fixed stamp keeps the stream quiet.
+            return {**live, "timestamp": None}
+        sample = store.latest_stats() if store is not None else None
         if sample is None:
-            return live
-        sample = dict(sample)
-        sample.setdefault("hostname", live.get("hostname"))
-        sample.setdefault("model", live.get("model"))
-        return sample
+            return read_stats(network=True)
+        return {**live, **sample}
 
     def _log_snapshot(event_type, text, since, limit, part=None, until=None):
         store = app.config.get("CROWFEED_STORE")
@@ -680,6 +680,9 @@ def create_app(
             "free_memory_bytes": sample.get("free_memory_bytes"),
             "hostname": sample.get("hostname"),
             "model": sample.get("model"),
+            "is_pi": bool(sample.get("is_pi")),
+            "wifi": sample.get("wifi"),
+            "ip": sample.get("ip"),
         }
 
     def _session_snapshot():
@@ -768,6 +771,9 @@ def create_app(
                 "free_memory_bytes": sample.get("free_memory_bytes"),
                 "hostname": sample.get("hostname"),
                 "model": sample.get("model"),
+                "is_pi": bool(sample.get("is_pi")),
+                "wifi": sample.get("wifi"),
+                "ip": sample.get("ip"),
             }
         )
 

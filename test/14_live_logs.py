@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "src" / "machine"))
 
 from config import load_config  # noqa: E402
 from main import CrowFeedApp  # noqa: E402
-from store.stats import WINDOWS_FREE_MEMORY_BYTES, WINDOWS_TEMPERATURE_C  # noqa: E402
+from store.stats import is_raspberry_pi  # noqa: E402
 
 WIN_GRID = [
     ["peanuts", "peanuts", "peanuts"],
@@ -124,8 +124,9 @@ def main() -> int:
             check("mock start writes session_start", "session_start" in types, str(types))
 
             stats = read_json(base + "/logs/stats")
-            check("mock stats temperature", stats.get("temperature_c") == WINDOWS_TEMPERATURE_C, str(stats))
-            check("mock stats memory", stats.get("free_memory_bytes") == WINDOWS_FREE_MEMORY_BYTES, str(stats))
+            check("stats say whether this is a Pi", stats.get("is_pi") == is_raspberry_pi(), str(stats))
+            if not is_raspberry_pi():
+                check("no made-up stats", stats.get("temperature_c") is None and stats.get("free_memory_bytes") is None, str(stats))
 
             stream = urllib.request.urlopen(base + "/logs/stream", timeout=8)
             stream.fp.raw._sock.settimeout(5)
@@ -141,8 +142,7 @@ def main() -> int:
                 any(event.get("event_type") == "session_start" for event in first.get("events") or []),
                 str(first.get("events")),
             )
-            check("stream temperature", first.get("temperature_c") == WINDOWS_TEMPERATURE_C, str(first))
-            check("stream memory", first.get("free_memory_bytes") == WINDOWS_FREE_MEMORY_BYTES, str(first))
+            check("stream stats fields", all(k in first for k in ("is_pi", "wifi", "ip", "temperature_c")), str(first))
 
             app.controller.force_next_grid(WIN_GRID)
             app.hardware.button.queue_press()
