@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import socket
 import sys
 import tempfile
@@ -20,7 +19,7 @@ os.environ.setdefault("CROWFEED_HEADLESS", "1")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 
-from config import PRESET_MAPS, apply_preset, match_mode, operator_settings  # noqa: E402
+from config import PRESET_MAPS, apply_preset, default_config, match_mode, operator_settings  # noqa: E402
 from main import CrowFeedApp  # noqa: E402
 
 
@@ -91,11 +90,9 @@ def main() -> int:
     check("edit leaves custom", match_mode(custom) == "custom", str(custom))
 
     with tempfile.TemporaryDirectory() as tmp:
-        config_path = Path(tmp) / "config.json"
-        shutil.copy(ROOT / "config.json", config_path)
         log_path = Path(tmp) / "events.jsonl"
         port = free_port()
-        cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        cfg = default_config()
         cfg.update(
             {
                 "backend": "mock",
@@ -115,7 +112,7 @@ def main() -> int:
                 "log_path": str(log_path),
             }
         )
-        app = CrowFeedApp(cfg, mock=True, enable_flask=True, headless=True, config_path=config_path)
+        app = CrowFeedApp(cfg, mock=True, enable_flask=True, headless=True)
         try:
             app.start()
             wait_health(port)

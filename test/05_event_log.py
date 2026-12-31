@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 
 from mocks.button_servo import MockButton, MockServo  # noqa: E402
-from config import load_config  # noqa: E402
+from config import default_config  # noqa: E402
 from slot_game.log import EventLog  # noqa: E402
 from slot_game.round import RoundController  # noqa: E402
 from slot_game.stock import Stock  # noqa: E402
@@ -107,7 +107,7 @@ def main() -> int:
         for field in REQUIRED_FIELDS:
             check(f"field {field}", field in events[0], str(events[0].keys()))
 
-        cfg = load_config()
+        cfg = default_config()
         cfg.update({"spin_ms": 0, "column_stop_gap_ms": 0, "debounce_ms": 0})
         button = MockButton(debounce_ms=0)
         servo = MockServo()

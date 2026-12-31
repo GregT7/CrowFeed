@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 sys.path.insert(0, str(ROOT / "test"))
 
-from config import load_config  # noqa: E402
+from config import default_config  # noqa: E402
 from live_view.parts import PARTS  # noqa: E402
 from live_view.server import create_app, make_live_server, shutdown_app  # noqa: E402
 from main import CrowFeedApp  # noqa: E402
@@ -64,7 +64,7 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory() as tmp:
         port = free_port()
-        cfg = load_config()
+        cfg = default_config()
         cfg.update(
             {
                 "backend": "mock",

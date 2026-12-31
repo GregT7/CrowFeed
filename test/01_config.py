@@ -1,7 +1,9 @@
-"""TP-07/TP-14: config.json is editable and load_config reads it."""
+"""TP-07/TP-14: settings live in SQLite and load_config reads them."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -10,8 +12,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 
-from config import DEFAULT_CONFIG_PATH, load_config  # noqa: E402
+import config  # noqa: E402
+from config import DEFAULT_DB_PATH, load_config, save_config  # noqa: E402
 from slot_game.slot import FOODS  # noqa: E402
+from store.sqlite_store import Store  # noqa: E402
 
 REQUIRED_KEYS = {
     "win_rate": 75,
@@ -34,7 +38,6 @@ REQUIRED_KEYS = {
     "flask_host": "0.0.0.0",
     "flask_port": 5000,
     "log_path": "logs/events.jsonl",
-    "db_path": "data/crowfeed.sqlite",
     "spin_ms": 7000,
     "column_stop_gap_ms": 2000,
     "result_pause_ms": 2000,
@@ -68,9 +71,15 @@ def main() -> int:
         if not cond:
             failures.append(f"{name}: {detail}" if detail else name)
 
-    check("default path exists", DEFAULT_CONFIG_PATH.is_file(), str(DEFAULT_CONFIG_PATH))
-    cfg = load_config()
+    check("default path", DEFAULT_DB_PATH == ROOT / "data" / "crowfeed.sqlite", str(DEFAULT_DB_PATH))
+    with tempfile.TemporaryDirectory() as tmp:
+        fresh = Path(tmp) / "fresh.sqlite"
+        cfg = load_config(fresh)
+        store = Store(fresh)
+        stored = store.read_settings()
+        store.close()
     check("load_config returns dict", isinstance(cfg, dict))
+    check("defaults saved in the database", stored == cfg, str(stored))
 
     for key, expected in REQUIRED_KEYS.items():
         check(f"key {key}", key in cfg, "missing")
@@ -80,18 +89,40 @@ def main() -> int:
     check("FOODS match config", tuple(cfg.get("foods", [])) == FOODS)
 
     with tempfile.TemporaryDirectory() as tmp:
-        edited = Path(tmp) / "config.json"
-        data = dict(cfg)
-        data["win_rate"] = 0
-        data["total_reward_cutoff"] = 2
-        edited.write_text(json.dumps(data), encoding="utf-8")
+        edited = Path(tmp) / "crowfeed.sqlite"
+        save_config({"win_rate": 0, "total_reward_cutoff": 2}, edited)
         loaded = load_config(edited)
+        check("other settings kept", loaded["roll_limit"] == 10, str(loaded["roll_limit"]))
         check("edited win_rate", loaded["win_rate"] == 0, str(loaded["win_rate"]))
         check(
             "edited total_reward_cutoff",
             loaded["total_reward_cutoff"] == 2,
             str(loaded["total_reward_cutoff"]),
         )
+
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = config.main(
+                ["--db", str(edited), "audio_device=plughw:2,0", "mute=true", "servo_gpio.peanuts=5"]
+            )
+            bad = config.main(["--db", str(edited), "win_rate=500"])
+        loaded = load_config(edited)
+        check("command line edit", code == 0 and loaded.get("audio_device") == "plughw:2,0", str(loaded))
+        check("command line flag", loaded["mute"] is True)
+        check(
+            "command line pin",
+            loaded["servo_gpio"] == {**cfg["servo_gpio"], "peanuts": 5},
+            str(loaded["servo_gpio"]),
+        )
+        check("bad edit rejected", bad == 1 and loaded["win_rate"] == 0)
+
+        legacy = Path(tmp) / "config.json"
+        legacy.write_text(json.dumps({"win_rate": 30, "db_path": "x.sqlite"}), encoding="utf-8")
+        config.DEFAULT_DB_PATH = Path(tmp) / "migrated.sqlite"
+        config.LEGACY_CONFIG_PATH = legacy
+        migrated = load_config()
+        check("old config.json imported", migrated["win_rate"] == 30 and "db_path" not in migrated, str(migrated))
+        save_config({"win_rate": 40})
+        check("old config.json imported once", load_config()["win_rate"] == 40)
 
     if failures:
         print("FAIL")

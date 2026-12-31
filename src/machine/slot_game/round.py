@@ -647,6 +647,9 @@ class RoundController:
         while True:
             if self.on_wait is not None:
                 self.on_wait()
+            tick = getattr(self.display, "tick_spin", None)
+            if callable(tick):
+                tick()
             self._poll_locked_presses()
             remaining = deadline - time.monotonic()
             if remaining <= 0:

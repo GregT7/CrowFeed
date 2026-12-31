@@ -7,7 +7,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 ## Order
 
 0. `python test/00_structure.py` — slot rules, live view, Pi devices and mocks stay separate
-1. `python test/01_config.py` — load and edit `win_rate` and `total_reward_cutoff`
+1. `python test/01_config.py` — load and edit `win_rate` and `total_reward_cutoff` in SQLite
 2. `python test/02_slot_engine.py` — row/column wins, diagonal lose, multi-line, win_rate 0/100
 3. `python test/03_stock.py` — servings per food, empty foods dropped, stop when no foods remain, cutoff stop
 4. `python test/04_round.py` — idle lock, busy press, stopped press, win/lose rounds
@@ -39,7 +39,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 30. `python test/25_feed_lock.py` — Feed Now stays locked during a drop
 31. `python test/26_live_session.py` — `/session` reports session number, time, and Feed Now totals
 32. `python test/27_delete_recording.py` — `POST /recordings/delete` removes a finished folder
-33. `python test/28_cabinet.py` — darker cabinet, cooler mealworm, darker win fills
+33. `python test/28_cabinet.py` — wooden pixel-art cabinet, cooler mealworm, darker win fills
 
 ## Full mock suite
 

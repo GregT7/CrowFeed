@@ -181,7 +181,7 @@ Each hopper has a metering pocket. At rest the pocket sits under the hopper and 
 
 `dispense(food)` moves only that food's servo through fill, dump, and return. Move only one servo at a time: the 18W USB rail is 3.6A at 5V, and one LFD-01M stall is up to 1.1A. Servo power stays on the separate 5V rail with common ground, never Pi 5V.
 
-GPIO: keep button 17 and I2S 18/19/21. Default servo pins in `config.json`: peanuts 12, blueberries 13, grapes 16, mealworms 20. Three extra LFD-01M-class servos are required, about $8–15 each. Do not invent Amazon orders for them.
+GPIO: keep button 17 and I2S 18/19/21. Default servo pins in the `servo_gpio` setting: peanuts 12, blueberries 13, grapes 16, mealworms 20. Three extra LFD-01M-class servos are required, about $8–15 each. Do not invent Amazon orders for them.
 
 ## 2026-12-29 17:44 — Drop gambling-enable mode
 

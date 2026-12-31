@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import socket
 import sys
 import tempfile
@@ -70,11 +69,10 @@ def main() -> int:
             failures.append(f"{name}: {detail}" if detail else name)
 
     with tempfile.TemporaryDirectory() as tmp:
-        config_path = Path(tmp) / "config.json"
-        shutil.copy(ROOT / "config.json", config_path)
         log_path = Path(tmp) / "events.jsonl"
+        db_path = Path(tmp) / "crowfeed.sqlite"
         port = free_port()
-        cfg = load_config(config_path)
+        cfg = load_config(db_path)
         cfg.update(
             {
                 "backend": "mock",
@@ -105,7 +103,6 @@ def main() -> int:
             mock=True,
             enable_flask=True,
             headless=True,
-            config_path=config_path,
         )
         try:
             app.start()
@@ -163,7 +160,7 @@ def main() -> int:
             check("applied horizontal off", app.controller.win_horizontal is False)
             check("applied roll_limit", app.controller.roll_limit == 7, str(app.controller.roll_limit))
 
-            saved = load_config(config_path)
+            saved = load_config(db_path)
             check("persisted win_rate", saved.get("win_rate") == 20, str(saved.get("win_rate")))
             check("persisted foods", saved.get("foods") == ["peanuts", "grapes"], str(saved.get("foods")))
             check("persisted cutoff", saved.get("total_reward_cutoff") == 12, str(saved.get("total_reward_cutoff")))
@@ -207,7 +204,7 @@ def main() -> int:
             check("loaded follows edit", body.get("loaded", {}).get("grapes") == 6, str(body))
             check("loaded kept for others", body.get("loaded", {}).get("blueberries") == starting, str(body))
             check("applied mute", app.hardware.audio.muted is True)
-            saved = load_config(config_path)
+            saved = load_config(db_path)
             check("persisted display_width", saved.get("display_width") == 1280, str(saved.get("display_width")))
             status, body = http_json(base + "/settings", method="PUT", payload={"display_width": 10})
             check("reject tiny display", status == 400, str(status))

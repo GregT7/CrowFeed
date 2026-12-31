@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 
 from mocks.button_servo import MockButton, MockServo  # noqa: E402
-from config import load_config  # noqa: E402
+from config import default_config  # noqa: E402
 from slot_game.log import EventLog  # noqa: E402
 from slot_game.round import RoundController  # noqa: E402
 from slot_game.stock import Stock  # noqa: E402
@@ -98,7 +98,7 @@ MULTI_GRID = [
 
 
 def _config(**overrides):
-    cfg = load_config()
+    cfg = default_config()
     cfg.update(
         {
             "spin_ms": 0,

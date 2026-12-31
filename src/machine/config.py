@@ -1,13 +1,21 @@
-"""Load and save editable CrowFeed configuration."""
+"""Load and save editable CrowFeed settings in the SQLite database.
+
+Run `python src/machine/config.py` to print them, or pass key=value pairs to change them.
+"""
 
 from __future__ import annotations
 
+import argparse
+import copy
 import json
 import math
+import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG_PATH = REPO_ROOT / "config.json"
+DEFAULT_DB_PATH = REPO_ROOT / "data" / "crowfeed.sqlite"
+# Older installs kept settings here. They are imported once into an empty table.
+LEGACY_CONFIG_PATH = REPO_ROOT / "config.json"
 
 KNOWN_FOODS = ("peanuts", "blueberries", "grapes", "mealworms")
 BUTTON_ACTIONS = ("none", "pay", "slot")
@@ -136,28 +144,84 @@ MACHINE_SETTINGS = {
 }
 
 
-def load_config(path=None) -> dict:
-    """Load config.json from the repo root, or from an explicit path.
+# What a new database starts with.
+DEFAULTS = {
+    "win_rate": 75,
+    "total_reward_cutoff": 40,
+    "roll_limit": 10,
+    "starting_stock": 10,
+    "foods": list(KNOWN_FOODS),
+    "win_vertical": True,
+    "win_horizontal": True,
+    "win_diagonal": False,
+    "button_gpio": 17,
+    "servo_gpio": {"peanuts": 12, "blueberries": 13, "grapes": 16, "mealworms": 20},
+    "display_width": 1024,
+    "display_height": 600,
+    "flask_host": "0.0.0.0",
+    "flask_port": 5000,
+    "log_path": "logs/events.jsonl",
+    "spin_ms": 7000,
+    "column_stop_gap_ms": 2000,
+    "result_pause_ms": 2000,
+    "win_highlight_ms": 6000,
+    "win_popup_ms": 10000,
+    "mute": False,
+    "debounce_ms": 50,
+    "backend": "auto",
+    "button_action": "slot",
+    "pay_food": "peanuts",
+    **{key: True for key in PLAY_FLAGS},
+    **{key: True for key in SOUND_FLAGS},
+}
 
-    CLI and environment overrides can be layered on later. This loader stays
-    a simple JSON read so operators can edit win_rate and total_reward_cutoff
-    without rewriting the slot app.
-    """
-    config_path = Path(path) if path is not None else DEFAULT_CONFIG_PATH
-    with config_path.open(encoding="utf-8") as handle:
-        data = json.load(handle)
+
+def default_config() -> dict:
+    return copy.deepcopy(DEFAULTS)
+
+
+def _open(db_path):
+    from store.sqlite_store import Store
+
+    return Store(DEFAULT_DB_PATH if db_path is None else db_path)
+
+
+def _legacy_config() -> dict:
+    if not LEGACY_CONFIG_PATH.is_file():
+        return {}
+    data = json.loads(LEGACY_CONFIG_PATH.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"Config at {config_path} must be a JSON object")
+        raise ValueError(f"Config at {LEGACY_CONFIG_PATH} must be a JSON object")
+    data.pop("db_path", None)
     return data
 
 
-def save_config(data: dict, path=None) -> None:
-    """Write config.json so the next boot uses the same operator settings."""
-    config_path = Path(path) if path is not None else DEFAULT_CONFIG_PATH
-    tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-    text = json.dumps(data, indent=2) + "\n"
-    tmp_path.write_text(text, encoding="utf-8")
-    tmp_path.replace(config_path)
+def load_config(db_path=None) -> dict:
+    """Read settings from data/crowfeed.sqlite, or from another database.
+
+    Settings the database lacks are filled in from the defaults and saved.
+    """
+    store = _open(db_path)
+    try:
+        saved = store.read_settings()
+        if not saved and db_path is None:
+            saved = _legacy_config()
+            store.write_settings(saved)
+        missing = {key: value for key, value in default_config().items() if key not in saved}
+        if missing:
+            store.write_settings(missing)
+        return {**default_config(), **saved}
+    finally:
+        store.close()
+
+
+def save_config(data: dict, db_path=None) -> None:
+    """Save settings so the next boot uses them. Keys left out keep their values."""
+    store = _open(db_path)
+    try:
+        store.write_settings(data)
+    finally:
+        store.close()
 
 
 def operator_settings(config: dict) -> dict:
@@ -335,3 +399,52 @@ def _preset_matches(settings: dict, preset: dict, ignore_foods: bool) -> bool:
         if left != right:
             return False
     return True
+
+
+def _parse_edits(texts, config: dict) -> dict:
+    """Turn key=value pairs into settings. servo_gpio.peanuts=12 edits one entry."""
+    edits = {}
+    for text in texts:
+        key, sep, raw = text.partition("=")
+        key, _, entry = key.strip().partition(".")
+        if not sep or not key:
+            raise ValueError(f"expected key=value, got {text!r}")
+        if key == "db_path":
+            raise ValueError("choose the database with --db")
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError:
+            value = raw
+        if entry:
+            group = edits.get(key, config.get(key))
+            if not isinstance(group, dict):
+                raise ValueError(f"{key} has no entries")
+            value = {**group, entry: value}
+        edits[key] = value
+    return edits
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Show or change CrowFeed settings in the SQLite database.")
+    parser.add_argument("edits", nargs="*", metavar="KEY=VALUE", help="For example audio_device=plughw:2,0")
+    parser.add_argument("--db", default=None, help=f"SQLite database. Default: {DEFAULT_DB_PATH}")
+    args = parser.parse_args(argv)
+    config = load_config(args.db)
+    try:
+        edits = _parse_edits(args.edits, config)
+        checked = {k: v for k, v in edits.items() if k in (*SETTINGS_KEYS, *MACHINE_SETTINGS, "mute")}
+        if checked:
+            clean = normalize_settings(checked, config)
+            edits.update({key: clean[key] for key in checked})
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if edits:
+        save_config(edits, args.db)
+        config = load_config(args.db)
+    print(json.dumps(config, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

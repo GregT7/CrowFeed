@@ -386,7 +386,7 @@ class _DaysScreenState extends State<DaysScreen> {
                         if (mark != null)
                           Container(
                             margin: const EdgeInsets.only(top: 1),
-                            color: isToday && !selected ? Pixel.ink : null,
+                            color: isToday || selected ? Pixel.ink : null,
                             child: PixelIcon(
                               mark ? Icons.check_circle : Icons.cancel,
                               size: 16,

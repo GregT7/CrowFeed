@@ -7,53 +7,25 @@ import math
 import time
 from typing import Any, Optional, Sequence
 
+import numpy as np
 import pygame
+from PIL import Image
 
-from assets import (
-    ensure_assets,
-    food_path,
-    lose_path,
-    out_of_food_path,
-    small_food_path,
-    win_outline_path,
-)
-from slot_game import timeline
+from assets import ensure_assets, food_path, out_of_food_path, small_food_path
+from slot_game import cabinet, timeline
 from slot_game.slot import BLANK, FOODS, REEL_SYMBOLS
 from slot_game.timeline import MAX_ROLL_COINS
 
 DISPLAY_WIDTH = 1024
 DISPLAY_HEIGHT = 600
 
-BG = (16, 10, 8)
-PANEL = (36, 22, 14)
-CELL_BG = (14, 12, 12)
-CELL_BORDER = (92, 64, 28)
-IDLE_ACCENT = (168, 128, 42)
-SPIN_ACCENT = (186, 146, 48)
-WIN_ACCENT = (176, 132, 36)
-LOSE_ACCENT = (140, 112, 78)
-EMPTY_ACCENT = (230, 48, 48)
 LOSE_RED = (226, 24, 24)
-TEXT = (255, 244, 214)
-MUTED = (168, 140, 96)
-WOOD = (46, 28, 16)
-WOOD_DARK = (22, 14, 10)
-GOLD = (156, 118, 40)
-GOLD_LT = (196, 162, 78)
-CREAM = (255, 244, 214)
+CREAM = cabinet.CREAM
 REEL_BG = (18, 14, 14)
-INK = (36, 22, 12)
-GLASS = (255, 255, 255)
 
-# Roll tokens: vivid gold around a teal gem, with a white shine.
-COIN_EDGE = (92, 48, 0)
-COIN_SHADE = (214, 128, 0)
-COIN_GOLD = (255, 196, 0)
-COIN_LIGHT = (255, 236, 96)
-COIN_SHINE = (255, 255, 255)
-COIN_GEM = (0, 196, 210)
-COIN_GEM_DARK = (0, 104, 150)
-COIN_GEM_LIGHT = (140, 250, 255)
+COIN_GOLD = cabinet.COIN_GOLD
+COIN_SHINE = cabinet.COIN_SHINE
+COIN_GEM = cabinet.COIN_GEM
 
 # One (rectangle, lit cell) color pair per winning line, first line first.
 # Outlines are bright; fills stay dark enough for the white food outlines.
@@ -75,6 +47,15 @@ STRIP_TEXT = (220, 230, 255)
 # so rows sit on their normal centers at rest and neighbors stay out of sight.
 DRUM_RADIUS = 1.9
 DRUM_ROW_ANGLE = math.asin(1.0 / DRUM_RADIUS)
+
+def _surface(pixels: np.ndarray):
+    """A pygame surface from an (h, w, 3 or 4) array."""
+    h, w, depth = pixels.shape
+    data = np.ascontiguousarray(pixels).tobytes()
+    if depth == 4:
+        return pygame.image.fromstring(data, (w, h), "RGBA").convert_alpha()
+    return pygame.image.fromstring(data, (w, h), "RGB").convert()
+
 
 DEFAULT_IDLE_GRID = [
     ["peanuts", "blueberries", "grapes"],
@@ -222,71 +203,75 @@ class SlotRenderer:
         self.last_stopped = False
         self.last_emphasize = False
         self.rolls = None  # (left, total), or None to leave the counter off
-        self._scene = None
+        self._still = None
         self.last_spin_offsets = [0.0, 0.0, 0.0]
-        self._images = {}
         self._spin_background = None
         self._spin_background_key = None
         self._layout()
         self._load_images()
-        self._backboard = self._make_boards(1)
-        self._shutter = self._make_boards(2)
+        self._backboard = self._scaled(cabinet.boards(self.art_w, self.art_h, 1))
+        self._shutter = self._scaled(cabinet.boards(self.art_w, self.art_h, 2))
 
     def _layout(self) -> None:
-        self.header_h = 78
-        self.footer_h = 94
-        usable_h = self.height - self.header_h - self.footer_h - 16
-        usable_w = self.width - 120
-        gap = 18
-        cell_w = (usable_w - 2 * gap) // 3
-        cell_h = usable_h // 3
-        self.cell_w = int(cell_w)
-        self.cell_h = int(cell_h)
+        # The cabinet is drawn small and scaled up, by a whole number when one fits.
+        scale = min(self.height / 200, self.width / cabinet.MIN_WIDTH)
+        whole = round(scale)
+        if whole >= 1 and self.height / whole >= cabinet.MIN_HEIGHT and self.width / whole >= cabinet.MIN_WIDTH:
+            scale = whole
+        # The cabinet stops above the network strip.
+        self.cabinet_h = self.height - STRIP_H
+        self.art_w, self.art_h = round(self.width / scale), round(self.cabinet_h / scale)
+        self.sx, self.sy = self.width / self.art_w, self.cabinet_h / self.art_h
+        art = self.art = cabinet.Layout(self.art_w, self.art_h)
+        self.header_h = self._y(cabinet.HEADER)
+        self.footer_h = self.height - self._y(art.footer_top)
+        self.cell_w = self._x(art.left + art.cell_w) - self._x(art.left)
+        self.cell_h = round(art.cell_h * self.sy)
         self.cell_size = min(self.cell_w, self.cell_h)
-        self.gap = gap
-        grid_w = 3 * self.cell_w + 2 * self.gap
-        grid_h = 3 * self.cell_h
-        self.grid_left = (self.width - grid_w) // 2
-        self.grid_top = self.header_h + 8 + (usable_h - grid_h) // 2
-        self.cell_rects: list[list[tuple[int, int, int, int]]] = []
-        for row in range(3):
-            row_rects = []
-            for col in range(3):
-                x = self.grid_left + col * (self.cell_w + self.gap)
-                y = self.grid_top + row * self.cell_h
-                row_rects.append((x, y, self.cell_w, self.cell_h))
-            self.cell_rects.append(row_rects)
+        self.gap = round(cabinet.GAP * self.sx)
+        self.grid_left, self.grid_top = self._x(art.left), self._y(art.top)
+        self.cell_rects: list[list[tuple[int, int, int, int]]] = [
+            [(self._x(art.reel_x(col)), self.grid_top + row * self.cell_h, self.cell_w, self.cell_h) for col in range(3)]
+            for row in range(3)
+        ]
+
+    def _x(self, x: float) -> int:
+        return round(x * self.sx)
+
+    def _y(self, y: float) -> int:
+        return round(y * self.sy)
+
+    def _scaled(self, pixels: np.ndarray):
+        return self.pygame.transform.scale(_surface(pixels), (self.width, self.cabinet_h))
+
+    def _up(self, pixels: np.ndarray):
+        h, w = pixels.shape[:2]
+        return self.pygame.transform.scale(_surface(pixels), (max(1, self._x(w)), max(1, self._y(h))))
 
     def _load_images(self) -> None:
         pygame = self.pygame
-        size = min(self.cell_w, self.cell_h) - 18
-        for food in REEL_SYMBOLS:
-            image = pygame.image.load(str(food_path(food))).convert_alpha()
-            self._images[food] = pygame.transform.scale(image, (size, size))
-        outline = pygame.image.load(str(win_outline_path())).convert_alpha()
-        self._images["win_outline"] = outline
-        lose = pygame.image.load(str(lose_path())).convert_alpha()
-        self._images["lose"] = pygame.transform.scale(lose, (520, 120))
-        empty = pygame.image.load(str(out_of_food_path())).convert_alpha()
-        self._images["out_of_food"] = pygame.transform.scale(empty, (720, 336))
+        art = self.art
+        size = round(self.cell_size * 0.87)
+        self._art = {}
         self._drum_size = size
         self._drum_images = {}
-        self._art = {}
         for food in REEL_SYMBOLS:
-            art = pygame.image.load(str(food_path(food))).convert_alpha()
-            self._art[food] = art
+            art_image = pygame.image.load(str(food_path(food))).convert_alpha()
+            self._art[food] = art_image
             # Prescale every squash height so spinning never scales mid-frame.
             self._drum_images[food] = [
-                pygame.transform.scale(art, (size, height)) for height in range(1, size + 1)
+                pygame.transform.scale(art_image, (size, height)) for height in range(1, size + 1)
             ]
-        self._drum_shade = self._make_drum_shade()
         self._icons = {
-            food: pygame.transform.scale(
-                pygame.image.load(str(small_food_path(food))).convert_alpha(), (58, 58)
-            )
+            food: cabinet.shadow_sprite(np.array(Image.open(small_food_path(food)).convert("RGBA")))
             for food in FOODS
         }
-        self._coins = {}
+        empty = pygame.image.load(str(out_of_food_path())).convert_alpha()
+        self._empty = pygame.transform.scale(empty, (720, 336))
+        size = (self.cell_w, 3 * self.cell_h)
+        self._drums = [pygame.transform.scale(_surface(cabinet.drum(art.cell_w, art.reel_h, col)), size) for col in range(3)]
+        self._drum_shade = self._make_drum_shade()
+        self._posts = [self._up(cabinet.post(art.reel_h, col + 2)) for col in range(2)]
         self._shutter_size = min(200, self.width // 5)
         self._shutter_art = {
             (food, side): pygame.transform.scale(self._art[food], (side, side))
@@ -294,6 +279,7 @@ class SlotRenderer:
             for side in range(2, self._shutter_size + 30, 2)
         }
         self._texts = {}
+        self._scenes = {}
 
     def snapshot_hash(self) -> str:
         raw = self.pygame.image.tostring(self.surface, "RGB")
@@ -332,97 +318,63 @@ class SlotRenderer:
             return raw
         return pygame.transform.scale(raw, (raw.get_width() * scale, raw.get_height() * scale))
 
-    def _draw_cabinet(self, accent) -> None:
-        pygame = self.pygame
-        self._fill(WOOD_DARK)
-        pygame.draw.rect(self.surface, WOOD, (6, 6, self.width - 12, self.height - 12))
-        pygame.draw.rect(self.surface, GOLD, (6, 6, self.width - 12, self.height - 12), width=3)
-        pygame.draw.rect(self.surface, WOOD_DARK, (0, 0, self.width, self.header_h))
-        pygame.draw.rect(self.surface, accent, (0, self.header_h - 4, self.width, 4))
-        # The bulbs look like small coins, so they give way to the roll counter.
-        for i in range(16 if self.rolls is None else 0):
-            x = 28 + i * 62
-            color = GOLD if i % 2 == 0 else accent
-            pygame.draw.rect(self.surface, color, (x - 6, 15, 12, 6))
-            pygame.draw.rect(self.surface, color, (x - 3, 12, 6, 12))
-            pygame.draw.rect(self.surface, GOLD_LT, (x - 3, 15, 6, 6))
+    def _scene(self, title: str, colors, lights: str, stock: dict[str, int]):
+        """The cabinet with its header and footer, cached because it rarely changes."""
+        key = (title, lights, self.rolls, tuple(stock.get(food) for food in FOODS))
+        scene = self._scenes.get(key)
+        if scene is None:
+            if len(self._scenes) > 8:
+                self._scenes.clear()
+            pixels = cabinet.cabinet(self.art_w, self.art_h, lights, self.rolls is None).copy()
+            self._header(pixels, title, colors)
+            self._footer_stock(pixels, stock)
+            scene = self._scenes[key] = self._scaled(pixels)
+        self.surface.blit(scene, (0, 0))
 
-    def _header(self, title: str, accent) -> None:
-        self._draw_cabinet(accent)
-        label = self._pixel_text(title, 52, CREAM, scale=3)
-        self.surface.blit(label, ((self.width - label.get_width()) // 2, 28))
+    def _header(self, pixels, title: str, colors) -> None:
+        art = self.art
+        left_end, right_start = 12, art.w - 12
         if self.rolls is not None:
-            self._draw_header_rolls(*self.rolls)
+            left, total = self.rolls
+            word = cabinet.label("ROLLS", cabinet.TAN)
+            count = cabinet.label(str(left), cabinet.GOLD[4])
+            cabinet.paste(pixels, word, 12, 8)
+            cabinet.paste(pixels, count, 12 + word.shape[1] + 5, 8)
+            left_end = 12 + word.shape[1] + 5 + count.shape[1]
+            if 0 < total <= MAX_ROLL_COINS:
+                rows = 1 if total <= 10 else 2
+                per_row = -(-total // rows)
+                step = 11 if per_row <= 9 else 10
+                right_start = art.w - 12 - (per_row * step - (step - 9))
+                for i in range(total):
+                    row, col = divmod(i, per_row)
+                    y = 8 if rows == 1 else 3 + row * 10
+                    cabinet.paste(pixels, cabinet.coin(i < left), right_start + col * step, y)
+        head = cabinet.title(title, colors)
+        width = head.shape[1]
+        x = (art.w - width) // 2
+        if x < left_end + 6 or x + width > right_start - 6:
+            x = left_end + (right_start - left_end - width) // 2
+            if width > right_start - left_end - 8:
+                head = cabinet.title(title, colors, big=False)
+                x = left_end + (right_start - left_end - head.shape[1]) // 2
+                cabinet.paste(pixels, head, x, 6)
+                return
+        cabinet.paste(pixels, head, x, 4)
 
-    def _draw_coin(self, x: float, y: float, radius: int, lit: bool) -> None:
-        """A gold coin for a roll left, or the empty hole of a used one."""
-        key = (radius, lit)
-        coin = self._coins.get(key)
-        if coin is None:
-            coin = self._coins[key] = self._make_coin(radius, lit)
-        self.surface.blit(coin, coin.get_rect(center=(int(x), int(y))))
-
-    def _make_coin(self, radius: int, lit: bool):
-        pygame = self.pygame
-        cells = 16
-        coin = pygame.Surface((cells, cells), pygame.SRCALPHA)
-        for cy in range(cells):
-            for cx in range(cells):
-                dx, dy = cx - 7.5, cy - 7.5
-                d = math.hypot(dx, dy)
-                if d > 8:
-                    continue
-                gem = abs(dx) + abs(dy)
-                if lit:
-                    if d > 7:
-                        color = COIN_EDGE
-                    elif gem <= 4:
-                        color = COIN_GEM_LIGHT if dx + dy <= -2 else COIN_GEM_DARK if dx + dy >= 2 else COIN_GEM
-                    elif gem <= 5:
-                        color = COIN_SHADE if dx + dy < 0 else COIN_LIGHT
-                    elif d > 4.6 and -8.5 <= dx + dy <= -6.5 and abs(dx - dy) < 5:
-                        color = COIN_SHINE
-                    elif dx + dy < -4:
-                        color = COIN_LIGHT
-                    elif dx + dy > 4:
-                        color = COIN_SHADE
-                    else:
-                        color = COIN_GOLD
-                else:
-                    color = WOOD if d > 6.6 else INK
-                coin.set_at((cx, cy), color)
-        side = max(cells, radius * 2)
-        return pygame.transform.scale(coin, (side, side))
-
-    def _draw_header_rolls(self, left: int, total: int) -> None:
-        label = self._pixel_text(f"ROLLS {left}", 40, COIN_GOLD, scale=2)
-        self.surface.blit(label, (28, 34))
-        if total > MAX_ROLL_COINS:
-            return
-        step = min(36, 350 // max(1, total))
-        first = self.width - 28 - step * total + step / 2
-        for i in range(total):
-            self._draw_coin(first + i * step, 46, step * 4 // 9, i < left)
-
-    def _footer_stock(self, stock: dict[str, int], message: str = "", accent=GOLD) -> None:
-        pygame = self.pygame
-        top = self.height - self.footer_h
-        pygame.draw.rect(self.surface, WOOD_DARK, (0, top, self.width, self.footer_h))
-        pygame.draw.rect(self.surface, accent, (0, top, self.width, 6))
-        slot_w = self.width // 4
-        middle = top + 6 + (self.footer_h - 6 - STRIP_H) // 2
+    def _footer_stock(self, pixels, stock: dict[str, int]) -> None:
+        art = self.art
+        middle = art.footer_top + cabinet.FOOTER // 2 - 1
         for i, food in enumerate(FOODS):
             if food not in stock:
                 continue
             icon = self._icons[food]
-            x = i * slot_w + 28
-            self.surface.blit(icon, (x, middle - icon.get_height() // 2))
             count = stock[food]
-            text = self._pixel_text(f"{count}", 54, CREAM if count else EMPTY_ACCENT, scale=3)
-            self.surface.blit(text, (x + 68, middle - text.get_height() // 2))
-        if message:
-            hint = self._pixel_text(message, 28, accent, scale=2)
-            self.surface.blit(hint, ((self.width - hint.get_width()) // 2, top - hint.get_height() - 6))
+            text = cabinet.label(str(count), CREAM if count else cabinet.RED)
+            width = icon.shape[1] + 2 + text.shape[1]
+            x = art.w * (2 * i + 1) // 8 - width // 2
+            cabinet.paste(pixels, icon, x, middle - (icon.shape[0] - 2) // 2)
+            cabinet.paste(pixels, text, x + icon.shape[1] + 2, middle - 5)
 
     def network_text(self) -> str:
         wifi, ip = self.network or ("", "")
@@ -465,19 +417,21 @@ class SlotRenderer:
 
     def _draw_drum(self, col: int, symbols: Sequence[str], top: float = 0.0) -> None:
         """Draw one reel. symbols[i] sits at row i + top, and rows may be fractional."""
-        pygame = self.pygame
         window = self._reel_window(col)
         center_y = window.y + window.h / 2.0
         radius = DRUM_RADIUS * self.cell_h
         previous = self.surface.get_clip()
         self.surface.set_clip(window)
-        self.surface.fill(REEL_BG, window)
+        self.surface.blit(self._drums[col], window.topleft)
+        line = max(1, round(self.sy))
+        inset = round(2 * self.sx)
         first = math.floor(-top) - 2
         for index in range(first, first + 8):
             seam = (index + top - 1.5) * DRUM_ROW_ANGLE
             if abs(seam) < math.pi / 2:
                 y = round(center_y + radius * math.sin(seam))
-                pygame.draw.rect(self.surface, (96, 72, 52), (window.x, y - 2, window.w, 4))
+                self.surface.fill(cabinet.REEL[2], (window.x + inset, y - line, window.w - 2 * inset, line))
+                self.surface.fill(cabinet.SEAM, (window.x + inset, y, window.w - 2 * inset, line))
             self._draw_drum_food(col, symbols[index % len(symbols)], index + top)
         self.surface.blit(self._drum_shade, window.topleft)
         self.surface.set_clip(previous)
@@ -492,18 +446,15 @@ class SlotRenderer:
         y = round(window.y + window.h / 2.0 + DRUM_RADIUS * self.cell_h * math.sin(angle) - height / 2.0)
         self.surface.blit(self._drum_images[food][height - 1], (x, y))
 
-    def _draw_reel_frame(self, col: int, spinning: bool) -> None:
-        pygame = self.pygame
-        window = self._reel_window(col)
-        pygame.draw.rect(self.surface, WOOD_DARK, window.inflate(8, 8), width=2)
-        pygame.draw.rect(self.surface, GOLD, window.inflate(4, 4), width=2)
-        if spinning:
-            pygame.draw.rect(self.surface, SPIN_ACCENT, window.inflate(4, 4), width=2)
+    def _draw_posts(self) -> None:
+        for col, image in enumerate(self._posts):
+            x, y, w, _h = self.cell_rects[0][col]
+            self.surface.blit(image, (x + w - round(2 * self.sx), y))
 
     def _draw_resting_reels(self, grid: Sequence[Sequence[str]]) -> None:
         for col in range(3):
             self._draw_drum(col, [grid[row][col] for row in range(3)])
-            self._draw_reel_frame(col, False)
+        self._draw_posts()
 
     def _draw_winning_cells(self, grid, winning_lines: Sequence[dict]) -> None:
         """Light up each winning line in its own color and darken the other cells."""
@@ -525,12 +476,9 @@ class SlotRenderer:
 
     def _draw_spin_scene(self, parsed: dict, reels) -> None:
         # Only the reels move, so the cabinet and footer are drawn once and reused.
-        key = (tuple(parsed["spinning"]), tuple(self.last_stock.items()), self.rolls)
+        key = (tuple(self.last_stock.items()), self.rolls)
         if self._spin_background_key != key:
-            self._header("SPIN", SPIN_ACCENT)
-            self._footer_stock(self.last_stock, accent=SPIN_ACCENT)
-            for col in range(3):
-                self._draw_reel_frame(col, parsed["spinning"][col])
+            self._scene("SPIN", cabinet.TITLE_GOLD, "spin", self.last_stock)
             self._spin_background = self.surface.copy()
             self._spin_background_key = key
         else:
@@ -542,6 +490,7 @@ class SlotRenderer:
                 symbols = [parsed["grid"][row][col] for row in range(3)]
                 top = parsed["offsets"][col]
             self._draw_drum(col, symbols, top)
+        self._draw_posts()
 
     def win_rect_for_line(self, line: dict) -> tuple[int, int, int, int]:
         cells = line["cells"]
@@ -642,9 +591,8 @@ class SlotRenderer:
             self.render_out_of_food(False, grid=grid, stock=stock_map)
             self.last_state = "out_of_food"
             return
-        self._header("CROWFEED", IDLE_ACCENT)
+        self._scene("CROWFEED", cabinet.TITLE_GOLD, "idle", stock_map)
         self._draw_resting_reels(grid)
-        self._footer_stock(stock_map)
 
     def render_spin(self, frame_state) -> None:
         parsed = parse_spin_frame(frame_state)
@@ -663,9 +611,8 @@ class SlotRenderer:
         self.last_grid = grid
         self.last_winning_lines = lines
         self.last_popup_rects = []
-        self._header("WIN", WIN_ACCENT)
+        self._scene("WIN", cabinet.TITLE_GOLD, "win", self.last_stock)
         self._draw_resting_reels(grid)
-        self._footer_stock(self.last_stock, accent=WIN_ACCENT)
         self._draw_winning_cells(grid, lines)
         self._draw_win_rects(lines)
 
@@ -681,9 +628,8 @@ class SlotRenderer:
         self.last_grid = grid
         self.last_winning_lines = []
         self.last_win_rects = []
-        self._header("NO MATCH", LOSE_ACCENT)
+        self._scene("NO MATCH", cabinet.TITLE_TAN, "idle", self.last_stock)
         self._draw_resting_reels(grid)
-        self._footer_stock(self.last_stock, accent=LOSE_ACCENT)
         self._darken()
         self._draw_red_x()
 
@@ -695,55 +641,40 @@ class SlotRenderer:
         self.last_win_rects = []
         self.surface.blit(self._backboard, (0, 0))
         if total > MAX_ROLL_COINS:
-            label = self._pixel_text(str(counted), 400, COIN_GOLD, scale=8)
-            self.surface.blit(label, label.get_rect(center=(self.width // 2, self.height // 2)))
+            self._big_number(counted, self.height // 2, self.height * 0.5)
             return
         per_row = 5 if total <= 10 else 10
         rows = max(1, -(-total // per_row))
         step = min(170, (self.width - 120) // per_row)
-        top = 250 - step * (rows - 1) / 2
+        side = int(step * 0.8)
+        coins = {lit: self.pygame.transform.scale(_surface(cabinet.coin(lit, big=True)), (side, side)) for lit in (True, False)}
+        middle = self.height * 0.42
         for i in range(total):
             row, col = divmod(i, per_row)
             in_row = min(per_row, total - row * per_row)
             x = self.width / 2 + (col - (in_row - 1) / 2) * step
-            self._draw_coin(x, top + row * step, step * 2 // 5, i < counted)
-        label = self._pixel_text(str(counted), 150, COIN_GOLD, scale=5)
-        self.surface.blit(label, label.get_rect(center=(self.width // 2, 505)))
+            y = middle + (row - (rows - 1) / 2) * step
+            image = coins[i < counted]
+            self.surface.blit(image, image.get_rect(center=(round(x), round(y))))
+        self._big_number(counted, round(self.height * 0.82), self.height * 0.2)
 
-    def _make_boards(self, panels: int):
-        """A full screen of wooden planks, split into gold-framed panels."""
-        pygame = self.pygame
-        block = 4
-        w, h = self.width // block, self.height // block
-        boards = pygame.Surface((w, h))
-        boards.fill(WOOD_DARK)
-        plank = 12
-        for row, y in enumerate(range(0, h, plank)):
-            pygame.draw.rect(boards, (32, 20, 12), (0, y + 1, w, plank - 2))
-            pygame.draw.rect(boards, (40, 24, 14), (0, y + 1, w, 1))
-            pygame.draw.rect(boards, (26, 16, 10), (0, y + plank - 2, w, 1))
-            # Grain and plank joints.
-            for k in range(w // 24 + 1):
-                gx = (k * 24 + row * 11) % w
-                pygame.draw.rect(boards, (45, 24, 12), (gx, y + 4 + (k + row) % 4, 6 + k % 3 * 2, 1))
-            for jx in range((row * 23) % 64, w, 64):
-                pygame.draw.rect(boards, WOOD_DARK, (jx, y, 1, plank))
-        panel_w = w // panels
-        for i in range(panels):
-            frame = pygame.Rect(i * panel_w, 0, panel_w, h)
-            pygame.draw.rect(boards, GOLD, frame, width=2)
-            pygame.draw.rect(boards, GOLD_LT, (frame.x, frame.y, frame.w, 1))
-            pygame.draw.rect(boards, (196, 140, 32), (frame.x, frame.bottom - 1, frame.w, 1))
-            for rx in (frame.x + 4, frame.right - 6):
-                for ry in (4, h - 6):
-                    pygame.draw.rect(boards, GOLD, (rx, ry, 2, 2))
-        return pygame.transform.scale(boards, (self.width, self.height))
+    def _big_number(self, number: int, y: int, height: float) -> None:
+        key = ("number", number, int(height))
+        image = self._texts.get(key)
+        if image is None:
+            if len(self._texts) > 256:
+                self._texts.clear()
+            pixels = cabinet.title(str(number), big=False)
+            h, w = pixels.shape[:2]
+            k = max(1, int(min(height / h, (self.width - 80) / w)))
+            image = self._texts[key] = self.pygame.transform.scale(_surface(pixels), (w * k, h * k))
+        self.surface.blit(image, image.get_rect(center=(self.width // 2, y)))
 
     def _draw_shutters(self, opened: float, food_scales: Sequence[float]) -> None:
         """Draw the shutters over the scene, with two foods riding on each half."""
         half = self.width // 2
         slide = round(half * opened)
-        self.surface.blit(self._scene, (0, 0))
+        self.surface.blit(self._still, (0, 0))
         self.surface.blit(self._shutter, (-slide, 0), (0, 0, half, self.height))
         self.surface.blit(self._shutter, (half + slide, 0), (half, 0, half, self.height))
         for i, food in enumerate(FOODS):
@@ -771,7 +702,7 @@ class SlotRenderer:
         """Foods pop up one by one on closed shutters, which then open on the reels."""
         if self.last_state != "start":
             self.render_idle(grid, stock, False)
-            self._scene = self.surface.copy()
+            self._still = self.surface.copy()
             self.last_state = "start"
         t = progress * timeline.START_S
         scales = [self._pop((t - timeline.FOOD_GAP_S * i) / timeline.FOOD_POP_S) for i in range(4)]
@@ -780,7 +711,7 @@ class SlotRenderer:
     def render_end(self, progress: float) -> None:
         """Shutters close, the foods leave one by one, and the lights go down."""
         if self.last_state != "end":
-            self._scene = self.surface.copy()
+            self._still = self.surface.copy()
             self.last_state = "end"
             self.last_winning_lines = []
             self.last_win_rects = []
@@ -852,10 +783,10 @@ class SlotRenderer:
         if stock is not None:
             self.last_stock = _as_stock(stock)
         title = "EMPTY" if emphasize else "OUT OF FOOD"
-        self._header(title, EMPTY_ACCENT)
+        self._scene(title, cabinet.TITLE_RED, "idle", self.last_stock)
         if self.last_grid is not None:
             self._draw_resting_reels(self.last_grid)
-        art = self._images["out_of_food"]
+        art = self._empty
         if emphasize:
             art = self.pygame.transform.scale(
                 art, (int(art.get_width() * 1.06), int(art.get_height() * 1.06))
@@ -866,8 +797,7 @@ class SlotRenderer:
         x = (self.width - art.get_width()) // 2
         y = (self.height - art.get_height()) // 2 + 8
         self.surface.blit(art, (x, y))
-        msg = self._pixel_text("NO FOOD", 40, GOLD_LT, scale=3)
-        self.surface.blit(msg, ((self.width - msg.get_width()) // 2, self.height - 58))
-        self._footer_stock(self.last_stock, accent=EMPTY_ACCENT)
+        msg = self._up(cabinet.title("NO FOOD", big=False))
+        self.surface.blit(msg, msg.get_rect(midtop=(self.width // 2, y + art.get_height() - msg.get_height() // 4)))
         if emphasize:
-            self.pygame.draw.rect(self.surface, EMPTY_ACCENT, (8, 8, self.width - 16, self.height - 16), width=12)
+            self.pygame.draw.rect(self.surface, cabinet.RED, (8, 8, self.width - 16, self.height - 16), width=12)

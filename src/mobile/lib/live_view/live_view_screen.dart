@@ -634,73 +634,74 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                   ),
                 ),
               ),
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOut,
-              left: _link.controlsHidden
-                  ? -140
-                  : 12 + MediaQuery.paddingOf(context).left,
-              bottom: 16,
-              child: IgnorePointer(
-                ignoring: _link.controlsHidden,
-                child: Row(
-                  key: const Key('live-controls'),
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Column(
-                      key: const Key('live-controls-left'),
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _control(
-                          tooltip: _link.muted
-                              ? 'Turn Sound On'
-                              : 'Turn Sound Off',
-                          icon: _link.muted
-                              ? Icons.volume_off
-                              : Icons.volume_up,
-                          onPressed: () =>
-                              setState(() => _link.muted = !_link.muted),
-                        ),
-                        if (others.isNotEmpty) ...[
+            if (!_logsOpen)
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+                left: _link.controlsHidden
+                    ? -140
+                    : 12 + MediaQuery.paddingOf(context).left,
+                bottom: 16,
+                child: IgnorePointer(
+                  ignoring: _link.controlsHidden,
+                  child: Row(
+                    key: const Key('live-controls'),
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Column(
+                        key: const Key('live-controls-left'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _control(
+                            tooltip: _link.muted
+                                ? 'Turn Sound On'
+                                : 'Turn Sound Off',
+                            icon: _link.muted
+                                ? Icons.volume_off
+                                : Icons.volume_up,
+                            onPressed: () =>
+                                setState(() => _link.muted = !_link.muted),
+                          ),
+                          if (others.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            _control(
+                              tooltip: 'Change View',
+                              icon: Icons.grid_view,
+                              onPressed: () => setState(() => _picking = true),
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           _control(
-                            tooltip: 'Change View',
-                            icon: Icons.grid_view,
-                            onPressed: () => setState(() => _picking = true),
+                            tooltip: _recording ? 'Stop Recording' : 'Record',
+                            icon: _recording ? Icons.stop : Icons.circle,
+                            color: _recording ? Pixel.orange : Pixel.red,
+                            onPressed: _recordBusy ? null : _toggleRecord,
                           ),
                         ],
-                        const SizedBox(height: 10),
-                        _control(
-                          tooltip: _recording ? 'Stop Recording' : 'Record',
-                          icon: _recording ? Icons.stop : Icons.circle,
-                          color: _recording ? Pixel.orange : Pixel.red,
-                          onPressed: _recordBusy ? null : _toggleRecord,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(width: 10),
-                    Column(
-                      key: const Key('live-controls-right'),
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _control(
-                          tooltip: _logsOpen ? 'Hide Logs' : 'Show Logs',
-                          icon: Icons.list_alt,
-                          onPressed: _toggleLogs,
-                        ),
-                        const SizedBox(height: 10),
-                        _control(
-                          tooltip: 'Feed Now',
-                          icon: Icons.restaurant,
-                          onPressed: _feeding ? null : _openFoodPicker,
-                        ),
-                      ],
-                    ),
-                  ],
+                      ),
+                      const SizedBox(width: 10),
+                      Column(
+                        key: const Key('live-controls-right'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _control(
+                            tooltip: _logsOpen ? 'Hide Logs' : 'Show Logs',
+                            icon: Icons.list_alt,
+                            onPressed: _toggleLogs,
+                          ),
+                          const SizedBox(height: 10),
+                          _control(
+                            tooltip: 'Feed Now',
+                            icon: Icons.restaurant,
+                            onPressed: _feeding ? null : _openFoodPicker,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
             if (_logsOpen) _logsOverlay(),
             if (_picking) _picker(machine, others),
             if (_pickingFood) _foodPicker(),
@@ -931,7 +932,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                   key: const Key('food-panel'),
                   title: 'Feed Now',
                   icon: Icons.restaurant,
-                  accent: Pixel.orange,
+                  accent: Pixel.green,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,

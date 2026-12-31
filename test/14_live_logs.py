@@ -20,7 +20,7 @@ os.environ.setdefault("CROWFEED_HEADLESS", "1")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 
-from config import load_config  # noqa: E402
+from config import default_config  # noqa: E402
 from main import CrowFeedApp  # noqa: E402
 from store.stats import is_raspberry_pi  # noqa: E402
 
@@ -87,7 +87,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         log_path = Path(tmp) / "events.jsonl"
         port = free_port()
-        cfg = load_config()
+        cfg = default_config()
         cfg.update(
             {
                 "backend": "mock",

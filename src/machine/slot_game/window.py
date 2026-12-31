@@ -117,6 +117,10 @@ class SlotWindow:
     def show_spin(self, frame_state) -> None:
         self._spin.start(frame_state)
 
+    def tick_spin(self) -> None:
+        """Advance the reel animation. Call this from the main thread."""
+        self._spin.tick()
+
     def show_win(self, grid, winning_lines) -> None:
         self._show(self.renderer.render_win, grid, winning_lines)
 

@@ -115,7 +115,7 @@ class _RecordingPlayerState extends State<RecordingPlayer> {
     _timer?.cancel();
     _sound.stop();
     final shown = _frame;
-    for (final old in [..._retired, if (shown != null) shown]) {
+    for (final old in [..._retired, ?shown]) {
       MemoryImage(old).evict();
     }
     super.dispose();

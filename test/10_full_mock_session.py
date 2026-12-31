@@ -22,7 +22,7 @@ from main import CrowFeedApp  # noqa: E402
 from mocks.audio import MockAudio  # noqa: E402
 from mocks.display import MockDisplay  # noqa: E402
 from mocks.button_servo import MockButton, MockServo  # noqa: E402
-from config import load_config  # noqa: E402
+from config import default_config  # noqa: E402
 
 WIN_GRID = [
     ["peanuts", "peanuts", "peanuts"],
@@ -79,7 +79,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         log_path = Path(tmp) / "events.jsonl"
         port = free_port()
-        cfg = load_config()
+        cfg = default_config()
         cfg.update(
             {
                 "backend": "mock",
@@ -164,7 +164,7 @@ def main() -> int:
         check("locked press logged", "locked_press" in types, str(types))
 
         log_path_lose = Path(tmp) / "lose.jsonl"
-        cfg_lose = load_config()
+        cfg_lose = default_config()
         cfg_lose.update(
             {
                 "backend": "mock",
@@ -205,7 +205,7 @@ def main() -> int:
         check("lose logged", any(event.get("event_type") == "round_lose" for event in lose_events), str(lose_events))
 
         stop_log = Path(tmp) / "stop.jsonl"
-        cfg_stop = load_config()
+        cfg_stop = default_config()
         cfg_stop.update(
             {
                 "backend": "mock",

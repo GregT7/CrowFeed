@@ -102,9 +102,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="How long to wait for the arcade-button press. Default: 30.",
     )
     parser.add_argument(
-        "--config",
+        "--db",
         default=None,
-        help="Path to config.json. Default: the repo-root config.",
+        help="SQLite database holding the settings. Default: data/crowfeed.sqlite.",
     )
     return parser.parse_args(argv)
 
@@ -266,19 +266,28 @@ def combine(*results: str) -> str:
     return "pass"
 
 
-def show_jpeg(path: Path) -> bool:
+def show_jpeg(path: Path, max_size: tuple[int, int] = (640, 480)) -> bool:
+    """Show the camera photo in a normal window, so the terminal stays visible."""
     try:
         import pygame
     except ImportError:
-        print("pygame is required to show the camera photo on the display.")
+        print("pygame is required to show the camera photo.")
         return False
-    surface = pygame.display.get_surface()
-    if surface is None:
-        print(f"No display surface; photo is saved at {path}")
-        return path.is_file()
+    if not pygame.display.get_init():
+        pygame.display.init()
     image = pygame.image.load(str(path))
-    image = pygame.transform.scale(image, surface.get_size())
-    surface.blit(image, (0, 0))
+    width, height = image.get_size()
+    scale = min(max_size[0] / max(width, 1), max_size[1] / max(height, 1), 1.0)
+    size = (max(1, int(width * scale)), max(1, int(height * scale)))
+    if size != (width, height):
+        image = pygame.transform.smoothscale(image, size)
+    # Drop a fullscreen slot window first, or set_mode keeps that size.
+    pygame.display.quit()
+    pygame.display.init()
+    screen = pygame.display.set_mode(size)
+    pygame.display.set_caption("CrowFeed camera")
+    pygame.mouse.set_visible(True)
+    screen.blit(image, (0, 0))
     pygame.display.flip()
     pygame.event.pump()
     return True
@@ -382,14 +391,19 @@ def check_camera(
     CAMERA_JPEG.write_bytes(jpeg)
     print(f"Saved camera JPEG to {CAMERA_JPEG}")
 
-    display = bag.track(open_display(config, mock))
     try:
         if not show_jpeg(CAMERA_JPEG):
             return "fail"
         hold(hold_s)
-        return ask("Does the camera photo on the display look right?", auto_yes)
+        return ask("Does the camera photo in the window look right?", auto_yes)
     finally:
-        bag.close_all()
+        try:
+            import pygame
+
+            if pygame.display.get_init():
+                pygame.display.quit()
+        except Exception:
+            pass
 
 
 def check_mic(config: dict, mock: bool, auto_yes: bool, bag: DeviceBag, seconds: float) -> str:
@@ -486,7 +500,7 @@ def main(argv: list[str] | None = None) -> int:
         print("SKIP: not a Raspberry Pi")
         return 0
 
-    config = load_config(args.config)
+    config = load_config(args.db)
     hold_s = 0.05 if args.yes else 1.5
     mic_s = 0.4 if args.yes else 2.0
     bag = DeviceBag()

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import socket
 import sys
 import tempfile
@@ -20,7 +19,7 @@ os.environ.setdefault("CROWFEED_HEADLESS", "1")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 
-from config import SOUND_FLAGS, load_config  # noqa: E402
+from config import SOUND_FLAGS, default_config  # noqa: E402
 from main import CrowFeedApp  # noqa: E402
 
 
@@ -100,11 +99,9 @@ def main() -> int:
             failures.append(f"{name}: {detail}" if detail else name)
 
     with tempfile.TemporaryDirectory() as tmp:
-        config_path = Path(tmp) / "config.json"
-        shutil.copy(ROOT / "config.json", config_path)
         log_path = Path(tmp) / "events.jsonl"
         port = free_port()
-        cfg = load_config(config_path)
+        cfg = default_config()
         cfg.update(
             {
                 "backend": "mock",
@@ -124,7 +121,7 @@ def main() -> int:
                 "log_path": str(log_path),
             }
         )
-        app = CrowFeedApp(cfg, mock=True, enable_flask=True, headless=True, config_path=config_path)
+        app = CrowFeedApp(cfg, mock=True, enable_flask=True, headless=True)
         try:
             app.start()
             wait_health(port)
