@@ -490,7 +490,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   Widget _connectScreen() {
     return Scaffold(
       appBar: AppBar(
-        flexibleSpace: const WoodBar(),
+        flexibleSpace: const PixelBar(),
         title: const Text('Live View'),
       ),
       body: ListView(
@@ -560,7 +560,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        flexibleSpace: const WoodBar(),
+        flexibleSpace: const PixelBar(),
         leading: IconButton(
           tooltip: 'Back',
           icon: const PixelIcon(Icons.arrow_back),
@@ -601,7 +601,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                 left: 12,
                 right: 12,
                 child: Container(
-                  color: Pixel.ink,
+                  decoration: const PixelFill(fill: Pixel.failFill, frame: Pixel.red),
                   padding: const EdgeInsets.all(8),
                   child: Text(
                     _feedError ?? _recordError!,
@@ -681,13 +681,12 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       onPressed: onPressed,
       icon: PixelIcon(icon),
       style: IconButton.styleFrom(
-        backgroundColor: Pixel.ink.withValues(alpha: 0.85),
+        backgroundColor: Pixel.panel,
         foregroundColor: color,
         disabledForegroundColor: Pixel.muted,
         fixedSize: const Size(52, 52),
-        shape: const RoundedRectangleBorder(
-          side: BorderSide(color: Pixel.gold, width: 2),
-        ),
+        shape: const PixelBorder(),
+        side: const BorderSide(color: Pixel.edgeLight, width: 3),
       ),
     );
   }
@@ -704,7 +703,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
         key: const Key('live-logs'),
         width: 280,
         margin: const EdgeInsets.fromLTRB(72, 12, 12, 12),
-        color: Pixel.ink.withValues(alpha: 0.78),
+        decoration: const PixelFill(frame: Pixel.edgeLight),
         padding: const EdgeInsets.all(10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -817,7 +816,8 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                       onTap: () => _selectView(view.id),
                       child: Container(
                         constraints: const BoxConstraints(maxWidth: 360),
-                        decoration: WoodDecoration(
+                        decoration: PixelFill(
+                          width: 4,
                           frame: Pixel.accentFor(view.label),
                         ),
                         child: Column(

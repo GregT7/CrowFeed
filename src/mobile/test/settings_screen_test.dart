@@ -1,4 +1,5 @@
 import 'package:crowfeed/cache.dart';
+import 'package:crowfeed/live_view/cameras.dart';
 import 'package:crowfeed/live_view/machine_address.dart';
 import 'package:crowfeed/settings/machine_settings.dart';
 import 'package:crowfeed/settings/setting_help.dart';
@@ -55,6 +56,13 @@ void main() {
       MaterialApp(
         theme: pixelTheme(),
         home: SettingsScreen(
+          loadCameras: (_) async => const CameraList(
+            cameras: [
+              MachineCamera(id: 'display', name: 'Game Display'),
+              MachineCamera(id: 'csi', name: 'CSI camera'),
+            ],
+            main: 'csi',
+          ),
           loadSettings: (_) async {
             loads++;
             if (down) throw Exception('restarting');
@@ -172,16 +180,16 @@ void main() {
     );
   });
 
-  testWidgets('fields use the ink fill', (tester) async {
+  testWidgets('fields use the blue fill', (tester) async {
     await open(tester);
     final theme = Theme.of(tester.element(find.byType(SettingsScreen)));
-    expect(theme.inputDecorationTheme.fillColor, Pixel.ink);
+    expect(theme.inputDecorationTheme.fillColor, Pixel.field);
     final field = tester.widget<TextField>(
       find.byKey(const Key('input-Win Rate')),
     );
     expect(
       field.decoration?.fillColor ?? theme.inputDecorationTheme.fillColor,
-      Pixel.ink,
+      Pixel.field,
     );
   });
 
@@ -326,6 +334,13 @@ void main() {
       MaterialApp(
         theme: pixelTheme(),
         home: SettingsScreen(
+          loadCameras: (_) async => const CameraList(
+            cameras: [
+              MachineCamera(id: 'display', name: 'Game Display'),
+              MachineCamera(id: 'csi', name: 'CSI camera'),
+            ],
+            main: 'csi',
+          ),
           loadSettings: (_) async =>
               _start.copyWith(totalRewardCutoff: 40, foods: knownFoods),
           saveSettings: (_, settings) async => saved = settings,

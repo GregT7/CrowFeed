@@ -204,7 +204,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final session = _session;
     return Scaffold(
       appBar: AppBar(
-        flexibleSpace: const WoodBar(),
+        flexibleSpace: const PixelBar(),
         title: const Text('SSH Terminal'),
         actions: [
           if (session != null)
@@ -297,7 +297,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
           Expanded(
             child: Container(
               width: double.infinity,
-              color: Pixel.ink,
+              color: Pixel.field,
               child: SingleChildScrollView(
                 controller: _scroll,
                 padding: const EdgeInsets.all(10),

@@ -77,7 +77,7 @@ class _WinningRulesState extends State<WinningRules>
             fit: StackFit.expand,
             children: [
               Container(
-                color: Pixel.border,
+                color: Pixel.edge,
                 padding: const EdgeInsets.all(2),
                 child: Column(
                   children: [
@@ -89,7 +89,7 @@ class _WinningRulesState extends State<WinningRules>
                               Expanded(
                                 child: Container(
                                   margin: const EdgeInsets.all(1),
-                                  color: Pixel.reel,
+                                  color: Pixel.field,
                                   alignment: Alignment.center,
                                   child: FoodIcon(
                                     foods[(row * 2 + col) % foods.length],

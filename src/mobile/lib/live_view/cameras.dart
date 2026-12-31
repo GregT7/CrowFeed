@@ -7,13 +7,6 @@ import '../format.dart';
 
 const _defaultViewKey = 'default_main_view';
 
-/// Views offered before the machine has listed its own.
-const knownViews = [
-  MachineCamera(id: 'display', name: 'Game Display'),
-  MachineCamera(id: 'csi', name: 'Main Camera'),
-  MachineCamera(id: 'usb', name: 'Second Camera'),
-];
-
 /// The view Live opens on. Game Display until the operator picks another.
 Future<String> loadDefaultView() async =>
     await SharedPreferencesAsync().getString(_defaultViewKey) ?? 'display';

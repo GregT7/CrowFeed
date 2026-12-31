@@ -420,7 +420,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   Widget _scaffold(RecordingFolder? open) {
     return Scaffold(
       appBar: AppBar(
-        flexibleSpace: const WoodBar(),
+        flexibleSpace: const PixelBar(),
         title: open == null
             ? const Text('Recordings')
             : Row(
@@ -460,7 +460,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     if (text == null) return null;
     return SafeArea(
       child: Container(
-        decoration: const WoodDecoration(frame: null),
+        decoration: const PixelFill(frame: Pixel.edgeLight),
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
@@ -490,48 +490,45 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         Row(
           children: [
             Expanded(
-              child: DropdownButtonFormField<RecordingSortField>(
-                icon: const PixelIcon(Icons.arrow_drop_down),
-                borderRadius: BorderRadius.zero,
-                initialValue: _sortField,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Sort By'),
-                items: const [
-                  DropdownMenuItem(
-                    value: RecordingSortField.created,
-                    child: Text('Created'),
+              child: PixelDropdown<RecordingSortField>(
+                label: 'Sort By',
+                value: _sortField,
+                options: const [
+                  PixelOption(
+                    RecordingSortField.created,
+                    'Created',
+                    icon: Icons.calendar_month,
                   ),
-                  DropdownMenuItem(
-                    value: RecordingSortField.updated,
-                    child: Text('Updated'),
+                  PixelOption(
+                    RecordingSortField.updated,
+                    'Updated',
+                    icon: Icons.history,
+                    color: Pixel.teal,
                   ),
                 ],
-                onChanged: (value) {
-                  if (value != null) setState(() => _sortField = value);
-                },
+                onChanged: (value) => setState(() => _sortField = value),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: DropdownButtonFormField<RecordingSortOrder>(
-                icon: const PixelIcon(Icons.arrow_drop_down),
-                borderRadius: BorderRadius.zero,
-                initialValue: _sortOrder,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Order'),
-                items: const [
-                  DropdownMenuItem(
-                    value: RecordingSortOrder.descending,
-                    child: Text('Newest'),
+              child: PixelDropdown<RecordingSortOrder>(
+                label: 'Order',
+                value: _sortOrder,
+                options: const [
+                  PixelOption(
+                    RecordingSortOrder.descending,
+                    'Newest',
+                    icon: Icons.arrow_downward,
+                    color: Pixel.green,
                   ),
-                  DropdownMenuItem(
-                    value: RecordingSortOrder.ascending,
-                    child: Text('Oldest'),
+                  PixelOption(
+                    RecordingSortOrder.ascending,
+                    'Oldest',
+                    icon: Icons.arrow_upward,
+                    color: Pixel.orange,
                   ),
                 ],
-                onChanged: (value) {
-                  if (value != null) setState(() => _sortOrder = value);
-                },
+                onChanged: (value) => setState(() => _sortOrder = value),
               ),
             ),
           ],
@@ -763,7 +760,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                 Align(
                   alignment: Alignment.bottomRight,
                   child: Container(
-                    color: Pixel.ink,
+                    color: Pixel.field,
                     padding: const EdgeInsets.all(2),
                     child: PixelIcon(icon, size: 20, color: accent),
                   ),

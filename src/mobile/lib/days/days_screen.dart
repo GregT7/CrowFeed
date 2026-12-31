@@ -63,7 +63,7 @@ class _DaysScreenState extends State<DaysScreen> {
   Future<void> _openDay(DateTime day) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Pixel.woodDark,
+      backgroundColor: Pixel.panel,
       isScrollControlled: true,
       builder: (context) {
         return _DaySheet(
@@ -117,7 +117,7 @@ class _DaysScreenState extends State<DaysScreen> {
     final stats = monthStats(_logs, _month, now);
     final today = DateTime(now.year, now.month, now.day);
     return Scaffold(
-      appBar: AppBar(flexibleSpace: const WoodBar(), title: const Text('Days')),
+      appBar: AppBar(flexibleSpace: const PixelBar(), title: const Text('Days')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : Column(
@@ -182,7 +182,7 @@ class _DaysScreenState extends State<DaysScreen> {
                 ),
                 Container(
                   width: double.infinity,
-                  decoration: const WoodDecoration(frame: Pixel.gold, width: 3),
+                  decoration: const PixelFill(frame: Pixel.edgeLight, width: 3),
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -225,9 +225,9 @@ class _DaysScreenState extends State<DaysScreen> {
         child: Container(
           key: isToday ? const Key('today') : null,
           decoration: BoxDecoration(
-            color: Pixel.ink,
+            color: Pixel.panel,
             border: Border.all(
-              color: isToday ? Pixel.gold : Pixel.border,
+              color: isToday ? Pixel.gold : Pixel.edge,
               width: isToday ? 3 : 2,
             ),
           ),

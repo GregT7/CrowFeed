@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../format.dart';
 import '../theme.dart';
 import 'presets.dart';
 
@@ -236,7 +235,7 @@ Future<void> showSettingHelp(BuildContext context, SettingHelp help) {
         child: PixelDialog(
           key: const Key('setting-help'),
           title: Text(help.title),
-          content: Text(help.text),
+          content: FoodText(help.text),
           accent: Pixel.teal,
         ),
       ),

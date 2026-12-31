@@ -14,7 +14,7 @@ class PlaceholderScreen extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(
-        flexibleSpace: const WoodBar(),
+        flexibleSpace: const PixelBar(),
         title: Text(title),
       ),
       body: Center(

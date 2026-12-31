@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'pixel_icon.dart';
 
+export 'pixel_dropdown.dart';
 export 'pixel_icon.dart';
 
 /// Colors from the slot machine in `src/machine/slot_game/renderer.py`.
@@ -20,7 +21,7 @@ abstract final class Pixel {
   static const goldLight = Color(0xFFFFE68C);
   static const cream = Color(0xFFFFF4D6);
   static const reel = Color(0xFF120E0E);
-  static const muted = Color(0xFFD2B482);
+  static const muted = Color(0xFFB4C4E8);
   static const red = Color(0xFFE63030);
   static const green = Color(0xFF28C850);
   static const blue = Color(0xFF0096FF);
@@ -28,6 +29,16 @@ abstract final class Pixel {
   static const orange = Color(0xFFFF8200);
   static const purple = Color(0xFF9650FF);
   static const teal = Color(0xFF1EC8B4);
+
+  /// Deep blue fills and edges shared by every container.
+  static const panel = Color(0xFF1C2E6B);
+  static const panelAlt = Color(0xFF243A82);
+  static const field = Color(0xFF111C47);
+  static const bar = Color(0xFF152257);
+  static const edge = Color(0xFF4F6BC4);
+  static const edgeLight = Color(0xFF8FA8F5);
+  static const selected = Color(0xFF3B57B8);
+  static const failFill = Color(0xFF6B1C3A);
 
   /// The slot machine's win-line colors.
   static const accents = [gold, blue, pink, green, orange, purple, teal];
@@ -189,6 +200,68 @@ class _WoodPainter extends BoxPainter {
   }
 }
 
+/// A solid filled box with a chunky beveled pixel edge and a hard shadow.
+///
+/// Every container in the app uses this. Wood stays behind the page.
+class PixelFill extends Decoration {
+  const PixelFill({
+    this.fill = Pixel.panel,
+    this.frame = Pixel.edge,
+    this.width = 3,
+    this.shadow = false,
+    this.sunken = false,
+  });
+
+  /// A fill tinted toward [color] that still carries light text.
+  static Color tint(Color color, [double amount = 0.35]) =>
+      Color.lerp(Pixel.panel, color, amount)!;
+
+  final Color fill;
+  final Color frame;
+  final double width;
+  final bool shadow;
+  final bool sunken;
+
+  @override
+  EdgeInsetsGeometry get padding => EdgeInsets.all(width);
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) => _FillPainter(this);
+}
+
+class _FillPainter extends BoxPainter {
+  _FillPainter(this.d);
+
+  final PixelFill d;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final rect = offset & configuration.size!;
+    if (d.shadow) {
+      canvas.drawRect(rect.shift(const Offset(4, 4)), _paint(Colors.black54));
+    }
+    canvas.drawRect(rect, _paint(d.fill));
+    final w = d.width;
+    if (w <= 0) return;
+    final inner = rect.deflate(w);
+    final light = Color.lerp(d.fill, Colors.white, 0.16)!;
+    final dark = Color.lerp(d.fill, Colors.black, 0.35)!;
+    final top = _paint(d.sunken ? dark : light);
+    final bottom = _paint(d.sunken ? light : dark);
+    canvas.drawRect(Rect.fromLTWH(inner.left, inner.top, inner.width, 3), top);
+    canvas.drawRect(Rect.fromLTWH(inner.left, inner.top, 3, inner.height), top);
+    canvas.drawRect(
+      Rect.fromLTWH(inner.left, inner.bottom - 3, inner.width, 3),
+      bottom,
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(inner.right - 3, inner.top, 3, inner.height),
+      bottom,
+    );
+    paintFrame(canvas, rect, d.frame, width: w);
+  }
+}
+
 /// The wooden wall behind every page.
 class WoodBackground extends StatelessWidget {
   const WoodBackground({super.key, required this.child});
@@ -204,19 +277,17 @@ class WoodBackground extends StatelessWidget {
   }
 }
 
-/// Wooden planks for an [AppBar]'s `flexibleSpace`.
-class WoodBar extends StatelessWidget {
-  const WoodBar({super.key});
+/// A filled header for an [AppBar]'s `flexibleSpace`.
+class PixelBar extends StatelessWidget {
+  const PixelBar({super.key});
 
   @override
   Widget build(BuildContext context) {
     return const SizedBox.expand(
       child: DecoratedBox(
-        decoration: WoodDecoration(frame: null),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: Pixel.gold, width: 4)),
-          ),
+        decoration: BoxDecoration(
+          color: Pixel.bar,
+          border: Border(bottom: BorderSide(color: Pixel.edgeLight, width: 4)),
         ),
       ),
     );
@@ -310,10 +381,10 @@ class PixelBorder extends OutlinedBorder {
   int get hashCode => side.hashCode;
 }
 
-/// A sunken wooden input field with a pixel frame.
+/// A sunken filled input field with a pixel frame.
 class PixelInputBorder extends InputBorder {
   const PixelInputBorder({
-    super.borderSide = const BorderSide(color: Pixel.border, width: 3),
+    super.borderSide = const BorderSide(color: Pixel.edgeLight, width: 3),
   });
 
   @override
@@ -369,15 +440,8 @@ class PixelInputBorder extends InputBorder {
     TextDirection? textDirection,
   }) {
     canvas.drawRect(rect, paint);
-    final grain = _paint(Color.lerp(paint.color, Pixel.wood, 0.35)!);
     canvas.save();
     canvas.clipRect(rect);
-    var row = 0;
-    for (var y = rect.top + 8; y < rect.bottom; y += 12, row++) {
-      for (var x = rect.left + (row * 17 % 40); x < rect.right; x += 64) {
-        canvas.drawRect(Rect.fromLTWH(x, y, 18, 2), grain);
-      }
-    }
     canvas.drawRect(
       Rect.fromLTWH(rect.left, rect.top, rect.width, 6),
       _paint(Colors.black.withValues(alpha: 0.4)),
@@ -440,24 +504,24 @@ ThemeData pixelTheme() {
   const scheme = ColorScheme.dark(
     primary: Pixel.gold,
     onPrimary: Pixel.ink,
-    primaryContainer: Pixel.wood,
+    primaryContainer: Pixel.selected,
     onPrimaryContainer: Pixel.cream,
     secondary: Pixel.teal,
     onSecondary: Pixel.ink,
-    secondaryContainer: Pixel.wood,
+    secondaryContainer: Pixel.selected,
     onSecondaryContainer: Pixel.cream,
     tertiary: Pixel.pink,
     onTertiary: Pixel.ink,
-    surface: Pixel.woodDark,
+    surface: Pixel.panel,
     onSurface: Pixel.cream,
     onSurfaceVariant: Pixel.muted,
-    surfaceContainerLowest: Pixel.background,
-    surfaceContainerLow: Pixel.woodDark,
-    surfaceContainer: Pixel.woodDark,
-    surfaceContainerHigh: Pixel.wood,
-    surfaceContainerHighest: Pixel.wood,
-    outline: Pixel.border,
-    outlineVariant: Pixel.wood,
+    surfaceContainerLowest: Pixel.field,
+    surfaceContainerLow: Pixel.panel,
+    surfaceContainer: Pixel.panel,
+    surfaceContainerHigh: Pixel.edge,
+    surfaceContainerHighest: Pixel.edge,
+    outline: Pixel.edgeLight,
+    outlineVariant: Pixel.edge,
     error: Color(0xFFFF6B5E),
     onError: Pixel.ink,
   );
@@ -465,7 +529,7 @@ ThemeData pixelTheme() {
     colorScheme: scheme,
     fontFamily: pixelFont,
     scaffoldBackgroundColor: Colors.transparent,
-    canvasColor: Pixel.woodDark,
+    canvasColor: Pixel.panel,
     splashFactory: NoSplash.splashFactory,
     highlightColor: Pixel.gold.withValues(alpha: 0.15),
   );
@@ -496,13 +560,13 @@ ThemeData pixelTheme() {
     ),
     iconTheme: const IconThemeData(color: Pixel.goldLight),
     appBarTheme: const AppBarTheme(
-      backgroundColor: Pixel.wood,
+      backgroundColor: Pixel.bar,
       foregroundColor: Pixel.cream,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: true,
-      shape: Border(bottom: BorderSide(color: Pixel.gold, width: 4)),
+      shape: Border(bottom: BorderSide(color: Pixel.edgeLight, width: 4)),
       iconTheme: IconThemeData(color: Pixel.goldLight),
       actionsIconTheme: IconThemeData(color: Pixel.goldLight),
       titleTextStyle: TextStyle(
@@ -516,7 +580,7 @@ ThemeData pixelTheme() {
       style: FilledButton.styleFrom(
         backgroundColor: Pixel.gold,
         foregroundColor: Pixel.ink,
-        disabledBackgroundColor: Pixel.wood,
+        disabledBackgroundColor: Pixel.panelAlt,
         disabledForegroundColor: Pixel.muted.withValues(alpha: 0.6),
         shape: const PixelBorder(),
         side: const BorderSide(color: Pixel.ink, width: 2),
@@ -526,7 +590,7 @@ ThemeData pixelTheme() {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        backgroundColor: Pixel.woodDark,
+        backgroundColor: Pixel.selected,
         foregroundColor: Pixel.cream,
         side: const BorderSide(color: Pixel.teal, width: 3),
         shape: const PixelBorder(),
@@ -551,12 +615,12 @@ ThemeData pixelTheme() {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: Pixel.ink,
+      fillColor: Pixel.field,
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-      border: _field(Pixel.border),
-      enabledBorder: _field(Pixel.border),
-      disabledBorder: _field(Pixel.wood),
+      border: _field(Pixel.edgeLight),
+      enabledBorder: _field(Pixel.edgeLight),
+      disabledBorder: _field(Pixel.edge),
       focusedBorder: _field(Pixel.teal),
       errorBorder: _field(Pixel.red),
       focusedErrorBorder: _field(Pixel.red),
@@ -573,50 +637,58 @@ ThemeData pixelTheme() {
       errorMaxLines: 3,
     ),
     cardTheme: const CardThemeData(
-      color: Pixel.plank,
+      color: Pixel.panel,
       elevation: 0,
-      shape: PixelBorder(side: BorderSide(color: Pixel.gold, width: 3)),
+      shape: PixelBorder(side: BorderSide(color: Pixel.edgeLight, width: 3)),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: Pixel.plank,
+      backgroundColor: Pixel.panel,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      shape: const PixelBorder(side: BorderSide(color: Pixel.gold, width: 4)),
+      shape: const PixelBorder(
+        side: BorderSide(color: Pixel.edgeLight, width: 4),
+      ),
       titleTextStyle: _font(26, Pixel.goldLight),
       contentTextStyle: _font(18, Pixel.cream),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: Pixel.plank,
-      shape: PixelBorder(side: BorderSide(color: Pixel.gold, width: 3)),
+      backgroundColor: Pixel.panel,
+      shape: PixelBorder(side: BorderSide(color: Pixel.edgeLight, width: 3)),
     ),
     snackBarTheme: SnackBarThemeData(
-      backgroundColor: Pixel.wood,
+      backgroundColor: Pixel.selected,
       contentTextStyle: _font(18, Pixel.cream),
-      shape: const PixelBorder(side: BorderSide(color: Pixel.gold, width: 3)),
+      shape: const PixelBorder(
+        side: BorderSide(color: Pixel.edgeLight, width: 3),
+      ),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: Pixel.woodDark,
-      shape: const PixelBorder(side: BorderSide(color: Pixel.gold, width: 3)),
+      color: Pixel.panel,
+      shape: const PixelBorder(
+        side: BorderSide(color: Pixel.edgeLight, width: 3),
+      ),
       textStyle: _font(18, Pixel.cream),
     ),
     dropdownMenuTheme: DropdownMenuThemeData(
       textStyle: _font(18, Pixel.cream),
       menuStyle: MenuStyle(
-        backgroundColor: const WidgetStatePropertyAll(Pixel.woodDark),
+        backgroundColor: const WidgetStatePropertyAll(Pixel.panel),
         shape: const WidgetStatePropertyAll(
-          PixelBorder(side: BorderSide(color: Pixel.gold, width: 3)),
+          PixelBorder(side: BorderSide(color: Pixel.edgeLight, width: 3)),
         ),
       ),
     ),
     datePickerTheme: DatePickerThemeData(
-      backgroundColor: Pixel.plank,
-      headerBackgroundColor: Pixel.wood,
+      backgroundColor: Pixel.panel,
+      headerBackgroundColor: Pixel.edge,
       headerForegroundColor: Pixel.goldLight,
-      shape: const PixelBorder(side: BorderSide(color: Pixel.gold, width: 4)),
+      shape: const PixelBorder(
+        side: BorderSide(color: Pixel.edgeLight, width: 4),
+      ),
       dayShape: const WidgetStatePropertyAll(_square),
       yearShape: const WidgetStatePropertyAll(_square),
       rangePickerShape: const PixelBorder(
-        side: BorderSide(color: Pixel.gold, width: 4),
+        side: BorderSide(color: Pixel.edgeLight, width: 4),
       ),
       headerHeadlineStyle: _font(30, Pixel.goldLight),
       headerHelpStyle: _font(16, Pixel.cream),
@@ -625,11 +697,13 @@ ThemeData pixelTheme() {
       yearStyle: _font(17, Pixel.cream),
     ),
     timePickerTheme: TimePickerThemeData(
-      backgroundColor: Pixel.plank,
-      shape: const PixelBorder(side: BorderSide(color: Pixel.gold, width: 4)),
+      backgroundColor: Pixel.panel,
+      shape: const PixelBorder(
+        side: BorderSide(color: Pixel.edgeLight, width: 4),
+      ),
       hourMinuteShape: _square,
       dayPeriodShape: _square,
-      dialBackgroundColor: Pixel.ink,
+      dialBackgroundColor: Pixel.field,
       dialHandColor: Pixel.orange,
       helpTextStyle: _font(16, Pixel.goldLight),
       hourMinuteTextStyle: _font(48, Pixel.cream),
@@ -638,17 +712,17 @@ ThemeData pixelTheme() {
     ),
     checkboxTheme: CheckboxThemeData(
       shape: _square,
-      side: const BorderSide(color: Pixel.gold, width: 2),
+      side: const BorderSide(color: Pixel.edgeLight, width: 2),
       fillColor: WidgetStateProperty.resolveWith(
         (states) =>
-            states.contains(WidgetState.selected) ? Pixel.green : Pixel.ink,
+            states.contains(WidgetState.selected) ? Pixel.green : Pixel.field,
       ),
       checkColor: const WidgetStatePropertyAll(Pixel.ink),
     ),
     sliderTheme: SliderThemeData(
       trackHeight: 8,
       activeTrackColor: Pixel.orange,
-      inactiveTrackColor: Pixel.ink,
+      inactiveTrackColor: Pixel.field,
       thumbColor: Pixel.goldLight,
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
       trackShape: const RectangularSliderTrackShape(),
@@ -657,29 +731,16 @@ ThemeData pixelTheme() {
       valueIndicatorShape: const RectangularSliderValueIndicatorShape(),
       valueIndicatorTextStyle: _font(16, Pixel.ink),
     ),
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      indicatorColor: Pixel.gold,
-      indicatorShape: _square,
-      height: 52,
-      iconTheme: WidgetStateProperty.resolveWith(
-        (states) => IconThemeData(
-          color: states.contains(WidgetState.selected)
-              ? Pixel.ink
-              : Pixel.goldLight,
-        ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) ? Pixel.cream : Pixel.muted,
       ),
-      labelTextStyle: WidgetStateProperty.resolveWith(
-        (states) => TextStyle(
-          fontFamily: pixelFont,
-          fontSize: 14,
-          color: states.contains(WidgetState.selected)
-              ? Pixel.goldLight
-              : Pixel.muted,
-        ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) ? Pixel.teal : Pixel.field,
       ),
+      trackOutlineColor: const WidgetStatePropertyAll(Pixel.edgeLight),
     ),
     listTileTheme: ListTileThemeData(
       textColor: Pixel.cream,
@@ -689,10 +750,10 @@ ThemeData pixelTheme() {
       subtitleTextStyle: _font(16, Pixel.muted),
       leadingAndTrailingTextStyle: _font(16, Pixel.muted),
     ),
-    dividerTheme: const DividerThemeData(color: Pixel.wood, thickness: 2),
+    dividerTheme: const DividerThemeData(color: Pixel.edge, thickness: 2),
     progressIndicatorTheme: const ProgressIndicatorThemeData(
       color: Pixel.orange,
-      linearTrackColor: Pixel.ink,
+      linearTrackColor: Pixel.field,
       borderRadius: BorderRadius.zero,
       strokeCap: StrokeCap.square,
     ),
@@ -739,53 +800,67 @@ class _PixelThumb extends SliderComponentShape {
   }
 }
 
-/// A wood panel with a pixel frame and an optional title.
+/// A filled panel with a pixel frame and an optional title.
 class PixelPanel extends StatelessWidget {
-  const PixelPanel({super.key, this.title, this.accent, required this.child});
+  const PixelPanel({
+    super.key,
+    this.title,
+    this.accent,
+    this.fill = Pixel.panel,
+    this.icon,
+    required this.child,
+  });
 
   final String? title;
 
   /// Frame and title color. Defaults to a color picked from [title].
   final Color? accent;
+  final Color fill;
+  final IconData? icon;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final color =
-        accent ?? (title == null ? Pixel.gold : Pixel.accentFor(title!));
+        accent ?? (title == null ? Pixel.edgeLight : Pixel.accentFor(title!));
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
-      decoration: WoodDecoration(
-        frame: color,
-        shade: 0.15,
-        rivets: title == null,
-        shadow: true,
-      ),
+      decoration: PixelFill(fill: fill, frame: color, width: 4, shadow: true),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (title != null)
             Container(
               decoration: BoxDecoration(
-                color: Color.lerp(color, Pixel.ink, 0.6),
+                color: PixelFill.tint(color, 0.45),
                 border: Border(bottom: BorderSide(color: color, width: 3)),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Text(
-                title!,
-                style: TextStyle(
-                  fontFamily: pixelFont,
-                  color: Color.lerp(color, Colors.white, 0.55),
-                  fontSize: 23,
-                  shadows: const [
-                    Shadow(color: Pixel.ink, offset: Offset(2, 2)),
+              child: Row(
+                children: [
+                  if (icon != null) ...[
+                    PixelIcon(icon, size: 22, color: Pixel.cream),
+                    const SizedBox(width: 8),
                   ],
-                ),
+                  Expanded(
+                    child: Text(
+                      title!,
+                      style: const TextStyle(
+                        fontFamily: pixelFont,
+                        color: Pixel.cream,
+                        fontSize: 23,
+                        shadows: [
+                          Shadow(color: Pixel.ink, offset: Offset(2, 2)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           Material(
             type: MaterialType.transparency,
-            color: Pixel.woodDark,
             child: Padding(padding: const EdgeInsets.all(12), child: child),
           ),
         ],
@@ -794,19 +869,25 @@ class PixelPanel extends StatelessWidget {
   }
 }
 
-/// A framed row for a [ListTile].
+/// A filled, framed row for a [ListTile].
 class PixelTile extends StatelessWidget {
-  const PixelTile({super.key, required this.child, this.border = Pixel.border});
+  const PixelTile({
+    super.key,
+    required this.child,
+    this.border = Pixel.edge,
+    this.fill = Pixel.panel,
+  });
 
   final Widget child;
   final Color border;
+  final Color fill;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      decoration: WoodDecoration(frame: border, width: 3, shade: 0.35),
-      child: Material(color: Pixel.woodDark, child: child),
+      decoration: PixelFill(fill: fill, frame: border, shadow: true),
+      child: Material(color: Colors.transparent, child: child),
     );
   }
 }
@@ -818,7 +899,7 @@ class PixelToggle extends StatelessWidget {
     required this.on,
     required this.onTap,
     required this.child,
-    this.color = Pixel.gold,
+    this.color = Pixel.teal,
   });
 
   final bool on;
@@ -834,10 +915,11 @@ class PixelToggle extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-          decoration: BoxDecoration(
-            color: on ? Color.lerp(color, Pixel.ink, 0.65) : Pixel.ink,
-            border: Border.all(color: on ? color : Pixel.border, width: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          decoration: PixelFill(
+            fill: on ? PixelFill.tint(color, 0.4) : Pixel.field,
+            frame: on ? color : Pixel.edge,
+            sunken: !on,
           ),
           child: DefaultTextStyle.merge(
             style: TextStyle(
@@ -852,20 +934,22 @@ class PixelToggle extends StatelessWidget {
   }
 }
 
-/// A wooden popup with a title, content, and buttons.
+/// A filled popup with a title, content, and buttons.
 class PixelDialog extends StatelessWidget {
   const PixelDialog({
     super.key,
     required this.title,
     required this.content,
     this.actions = const [],
-    this.accent = Pixel.gold,
+    this.accent = Pixel.edgeLight,
+    this.icon,
   });
 
   final Widget title;
   final Widget content;
   final List<Widget> actions;
   final Color accent;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -873,44 +957,150 @@ class PixelDialog extends StatelessWidget {
       backgroundColor: Colors.transparent,
       elevation: 0,
       shape: _square,
-      insetPadding: const EdgeInsets.all(24),
+      insetPadding: const EdgeInsets.all(20),
       child: Container(
         constraints: const BoxConstraints(maxWidth: 420),
-        decoration: WoodDecoration(
-          frame: accent,
-          width: 5,
-          shade: 0.1,
-          rivets: true,
-          shadow: true,
-        ),
-        padding: const EdgeInsets.all(18),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              DefaultTextStyle.merge(
-                style: _font(26, Color.lerp(accent, Colors.white, 0.5)!),
-                child: title,
+        decoration: PixelFill(frame: accent, width: 5, shadow: true),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: PixelFill.tint(accent, 0.45),
+                border: Border(bottom: BorderSide(color: accent, width: 3)),
               ),
-              const SizedBox(height: 12),
-              DefaultTextStyle.merge(
-                style: _font(19, Pixel.cream),
-                child: content,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(
+                children: [
+                  if (icon != null) ...[
+                    PixelIcon(icon, size: 26, color: Pixel.cream),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: DefaultTextStyle.merge(
+                      style: _font(26, Pixel.cream).copyWith(
+                        shadows: const [
+                          Shadow(color: Pixel.ink, offset: Offset(2, 2)),
+                        ],
+                      ),
+                      child: title,
+                    ),
+                  ),
+                ],
               ),
-              if (actions.isNotEmpty) ...[
-                const SizedBox(height: 18),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 10,
-                  runSpacing: 8,
-                  children: actions,
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DefaultTextStyle.merge(
+                      style: _font(19, Pixel.cream),
+                      child: content,
+                    ),
+                    if (actions.isNotEmpty) ...[
+                      const SizedBox(height: 18),
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: actions,
+                      ),
+                    ],
+                  ],
                 ),
-              ],
-            ],
-          ),
+              ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+}
+
+/// One stat: an icon, a label, and its value in a small filled cell.
+class PixelStat extends StatelessWidget {
+  const PixelStat({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.color = Pixel.goldLight,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: const PixelFill(
+        fill: Pixel.field,
+        frame: Pixel.edge,
+        width: 2,
+        sunken: true,
+      ),
+      child: Row(
+        children: [
+          PixelIcon(icon, size: 22, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: _font(15, Pixel.muted).copyWith(height: 1.05),
+                ),
+                Text(
+                  value,
+                  style: _font(19, Pixel.cream).copyWith(height: 1.1),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Lays [children] out two to a row at equal widths.
+class PixelGrid extends StatelessWidget {
+  const PixelGrid({super.key, required this.children, this.gap = 8});
+
+  final List<Widget> children;
+  final double gap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < children.length; i += 2) ...[
+          if (i > 0) SizedBox(height: gap),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: children[i]),
+                if (i + 1 < children.length) ...[
+                  SizedBox(width: gap),
+                  Expanded(child: children[i + 1]),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -932,5 +1122,58 @@ class FoodIcon extends StatelessWidget {
       filterQuality: FilterQuality.medium,
       excludeFromSemantics: true,
     );
+  }
+}
+
+final _foodWord = RegExp(
+  r'\b(peanut|blueberr(?:y|ie)|grape|mealworm)s?\b',
+  caseSensitive: false,
+);
+
+String _foodKey(String word) {
+  final w = word.toLowerCase();
+  if (w.startsWith('peanut')) return 'peanuts';
+  if (w.startsWith('blueberr')) return 'blueberries';
+  if (w.startsWith('grape')) return 'grapes';
+  return 'mealworms';
+}
+
+/// Text with a small food icon in front of every food it names.
+class FoodText extends StatelessWidget {
+  const FoodText(this.text, {super.key, this.style, this.iconSize});
+
+  final String text;
+  final TextStyle? style;
+  final double? iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = _foodWord.allMatches(text).toList();
+    if (matches.isEmpty) return Text(text, style: style);
+    final size =
+        iconSize ??
+        ((style?.fontSize ??
+                DefaultTextStyle.of(context).style.fontSize ??
+                18) *
+            1.15);
+    final spans = <InlineSpan>[];
+    var at = 0;
+    for (final match in matches) {
+      if (match.start > at) {
+        spans.add(TextSpan(text: text.substring(at, match.start)));
+      }
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 2),
+            child: FoodIcon(_foodKey(match[0]!), size: size),
+          ),
+        ),
+      );
+      at = match.start;
+    }
+    spans.add(TextSpan(text: text.substring(at)));
+    return Text.rich(TextSpan(children: spans), style: style);
   }
 }

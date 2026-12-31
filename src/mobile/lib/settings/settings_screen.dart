@@ -31,6 +31,7 @@ class SettingsScreen extends StatefulWidget {
     this.saveStock = saveMachineStock,
     this.restartGame = restartMachine,
     this.restartPoll = const Duration(seconds: 1),
+    this.loadCameras = fetchCameras,
     this.onDefaultView,
   });
 
@@ -41,6 +42,7 @@ class SettingsScreen extends StatefulWidget {
   final Future<MachineStock> Function(Uri machine, Map<String, int> stock)
   saveStock;
   final Future<void> Function(Uri machine) restartGame;
+  final Future<CameraList> Function(Uri machine) loadCameras;
 
   /// How often to check whether the machine is back after a restart.
   final Duration restartPoll;
@@ -81,7 +83,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   OperatorSecrets _savedSecrets = const OperatorSecrets();
   String _defaultView = 'display';
   String _savedDefaultView = 'display';
-  List<MachineCamera> _views = knownViews;
+  List<MachineCamera> _views = const [];
   String? _error;
   String? _status;
   Timer? _statusTimer;
@@ -238,6 +240,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (views != null && views.value.cameras.isNotEmpty) {
       _views = views.value.cameras;
     }
+    if (force || views == null || !views.fresh) _loadViews(machine);
     _loadStock(machine);
     if (!force) {
       final known = await _cache.read(
@@ -265,6 +268,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             "Can't reach the machine. Check that CrowFeed is running and that "
             'this phone is on the same Wi-Fi.';
       });
+    }
+  }
+
+  Future<void> _loadViews(Uri machine) async {
+    try {
+      final views = await widget.loadCameras(machine);
+      _cache.write(machine, 'cameras', views.toJson());
+      if (!mounted || views.cameras.isEmpty) return;
+      setState(() => _views = views.cameras);
+    } catch (_) {
+      // Keep the views this machine last reported.
     }
   }
 
@@ -628,7 +642,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final canSave = !_saving && !_loading && (_wasModified || _wantsRestart);
     return Scaffold(
       appBar: AppBar(
-        flexibleSpace: const WoodBar(),
+        flexibleSpace: const PixelBar(),
         title: const Text('Settings'),
         actions: [
           IconButton(
@@ -663,7 +677,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 12),
             Container(
               key: const Key('save-bar'),
-              decoration: const WoodDecoration(frame: Pixel.gold, width: 3),
+              decoration: const PixelFill(frame: Pixel.edgeLight, width: 3, shadow: true),
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -757,22 +771,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             const SettingLabel(SettingHelp.mode, text: 'Preset'),
             const SizedBox(height: 4),
-            DropdownButtonFormField<String>(
+            PixelDropdown<String>(
               key: ValueKey('preset:${matchMode(_withForm(settings))}'),
-              icon: const PixelIcon(Icons.arrow_drop_down),
-              borderRadius: BorderRadius.zero,
-              initialValue: matchMode(_withForm(settings)),
-              isExpanded: true,
-              items: [
+              value: matchMode(_withForm(settings)),
+              options: [
                 for (final name in presetNames)
-                  DropdownMenuItem(value: name, child: Text(presetLabel(name))),
+                  PixelOption(
+                    name,
+                    presetLabel(name),
+                    icon: Icons.casino,
+                    color: Pixel.accentFor(name),
+                  ),
               ],
-              onChanged: _saving
-                  ? null
-                  : (mode) {
-                      if (mode == null) return;
-                      _applyPreset(mode);
-                    },
+              onChanged: _saving ? null : _applyPreset,
             ),
             Wrap(
               children: [
@@ -792,45 +803,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 12),
             const SettingLabel(SettingHelp.buttonAction),
             const SizedBox(height: 4),
-            DropdownButtonFormField<String>(
+            PixelDropdown<String>(
               key: ValueKey('button-action:${settings.buttonAction}'),
-              icon: const PixelIcon(Icons.arrow_drop_down),
-              borderRadius: BorderRadius.zero,
-              initialValue: settings.buttonAction,
-              isExpanded: true,
-              items: [
+              value: settings.buttonAction,
+              options: [
                 for (final action in buttonActions)
-                  DropdownMenuItem(
-                    value: action,
-                    child: Text(titleCase(action)),
+                  PixelOption(
+                    action,
+                    titleCase(action),
+                    icon: Icons.radio_button_checked,
+                    color: Pixel.accentFor(action),
                   ),
               ],
               onChanged: _saving
                   ? null
-                  : (action) {
-                      if (action == null) return;
-                      _edit(_settings!.copyWith(buttonAction: action));
-                    },
+                  : (action) => _edit(_settings!.copyWith(buttonAction: action)),
             ),
             const SizedBox(height: 12),
             const SettingLabel(SettingHelp.payFood),
             const SizedBox(height: 4),
-            DropdownButtonFormField<String>(
+            PixelDropdown<String>(
               key: ValueKey('pay-food:${settings.payFood}'),
-              icon: const PixelIcon(Icons.arrow_drop_down),
-              borderRadius: BorderRadius.zero,
-              initialValue: settings.payFood,
-              isExpanded: true,
-              items: [
+              value: settings.payFood,
+              options: [
                 for (final food in knownFoods)
-                  DropdownMenuItem(value: food, child: Text(titleCase(food))),
+                  PixelOption(food, titleCase(food), food: food),
               ],
               onChanged: _saving
                   ? null
-                  : (food) {
-                      if (food == null) return;
-                      _edit(_settings!.copyWith(payFood: food));
-                    },
+                  : (food) => _edit(_settings!.copyWith(payFood: food)),
             ),
             const SizedBox(height: 8),
             _checkbox(
@@ -1102,28 +1103,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           const SettingLabel(SettingHelp.resolution),
           const SizedBox(height: 4),
-          DropdownButtonFormField<(int, int)>(
+          PixelDropdown<(int, int)>(
             key: ValueKey('resolution:${picked.$1}x${picked.$2}'),
-            icon: const PixelIcon(Icons.arrow_drop_down),
-            borderRadius: BorderRadius.zero,
-            initialValue: picked,
-            isExpanded: true,
-            items: [
+            value: picked,
+            options: [
               for (final choice in choices)
-                DropdownMenuItem(
-                  value: choice,
-                  child: Text('${choice.$1}x${choice.$2}'),
+                PixelOption(
+                  choice,
+                  '${choice.$1}x${choice.$2}',
+                  icon: Icons.monitor,
+                  color: Pixel.teal,
                 ),
             ],
             onChanged: _saving
                 ? null
-                : (choice) {
-                    if (choice == null) return;
-                    setState(() {
-                      width.text = '${choice.$1}';
-                      height.text = '${choice.$2}';
-                    });
-                  },
+                : (choice) => setState(() {
+                    width.text = '${choice.$1}';
+                    height.text = '${choice.$2}';
+                  }),
           ),
         ],
       ),
@@ -1211,20 +1208,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           const SettingLabel(SettingHelp.defaultView),
           const SizedBox(height: 4),
-          DropdownButtonFormField<String>(
-            icon: const PixelIcon(Icons.arrow_drop_down),
-            borderRadius: BorderRadius.zero,
+          PixelDropdown<String>(
             key: ValueKey('default-view:$_defaultView'),
-            initialValue: _defaultView,
-            isExpanded: true,
-            items: [
+            value: _defaultView,
+            options: [
               for (final view in views)
-                DropdownMenuItem(value: view.id, child: Text(view.label)),
+                PixelOption(
+                  view.id,
+                  view.label,
+                  icon: view.id == 'display' ? Icons.monitor : Icons.videocam,
+                  color: Pixel.accentFor(view.label),
+                ),
             ],
-            onChanged: _saving
+            onChanged: _saving || _views.isEmpty
                 ? null
-                : (id) => setState(() => _defaultView = id ?? _defaultView),
+                : (id) => setState(() => _defaultView = id),
           ),
+          if (_views.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                'Connect to the machine to see its views.',
+                style: TextStyle(fontSize: 15, color: Pixel.muted),
+              ),
+            ),
         ],
       ),
     );

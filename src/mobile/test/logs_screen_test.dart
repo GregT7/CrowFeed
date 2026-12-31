@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:crowfeed/cache.dart';
 import 'package:crowfeed/logs/logs_client.dart';
 import 'package:crowfeed/logs/logs_screen.dart';
+import 'package:crowfeed/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -158,7 +159,7 @@ void main() {
     expect(find.text('Round Win'), findsOneWidget);
     expect(find.text('Apply Filters'), findsOneWidget);
 
-    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.tap(find.byType(PixelDropdown<String>).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Round Lose').last);
     await tester.pumpAndSettle();
@@ -166,7 +167,7 @@ void main() {
     expect(find.text('Round Lose'), findsWidgets);
     expect(find.text('Round Win'), findsNothing);
 
-    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.tap(find.byType(PixelDropdown<String>).last);
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.monitor), findsWidgets);
     expect(find.byIcon(Icons.precision_manufacturing), findsWidgets);
@@ -208,7 +209,7 @@ void main() {
     expect(find.text('Dispense'), findsWidgets);
     expect(find.text('Raspberry Pi'), findsOneWidget);
     expect(find.byKey(const Key('pi-icon')), findsOneWidget);
-    expect(find.text('Route: Home Wi-Fi'), findsOneWidget);
+    expect(find.textContaining('Route:'), findsNothing);
     expect(find.text('Temperature: 43.5 °C'), findsOneWidget);
     expect(find.text('Memory: 128 MB free'), findsOneWidget);
     expect(find.text('Apply Filters'), findsOneWidget);

@@ -181,7 +181,7 @@ class _HealthScreenState extends State<HealthScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        flexibleSpace: const WoodBar(),
+        flexibleSpace: const PixelBar(),
         title: const Text('Health'),
         actions: [
           IconButton(
@@ -225,7 +225,7 @@ class _HealthScreenState extends State<HealthScreen> {
         ),
         for (final part in parts) ...[
           PixelTile(
-            border: part.ok ? Pixel.border : Pixel.red,
+            border: part.ok ? Pixel.edge : Pixel.red,
             child: ListTile(
               key: Key('health-${part.name}'),
               leading: PixelIcon(

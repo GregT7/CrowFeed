@@ -81,47 +81,116 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: _screen(),
-      bottomNavigationBar: DecoratedBox(
-        decoration: const WoodDecoration(frame: null),
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-            border: Border(top: BorderSide(color: Pixel.gold, width: 3)),
-          ),
-          child: MediaQuery.removePadding(
-            context: context,
-            removeBottom: true,
-            child: NavigationBar(
-              indicatorColor: _tabColors[_selected],
-              selectedIndex: _selected,
-              onDestinationSelected: (index) =>
-                  setState(() => _selected = index),
-              destinations: const [
-                NavigationDestination(
-                  icon: PixelIcon(Icons.videocam),
-                  label: 'Live',
-                ),
-                NavigationDestination(
-                  icon: PixelIcon(Icons.folder),
-                  label: 'Recordings',
-                ),
-                NavigationDestination(
-                  icon: PixelIcon(Icons.list_alt),
-                  label: 'Logs',
-                ),
-                NavigationDestination(
-                  icon: PixelIcon(Icons.calendar_month),
-                  label: 'Days',
-                ),
-                NavigationDestination(
-                  icon: PixelIcon(Icons.health_and_safety),
-                  label: 'Health',
-                ),
-                NavigationDestination(
-                  icon: PixelIcon(Icons.settings),
-                  label: 'Settings',
-                ),
-              ],
+      bottomNavigationBar: PixelTabBar(
+        selected: _selected,
+        onSelected: (index) => setState(() => _selected = index),
+        tabs: [
+          for (final (i, (icon, label)) in const [
+            (Icons.videocam, 'Live'),
+            (Icons.folder, 'Recordings'),
+            (Icons.list_alt, 'Logs'),
+            (Icons.calendar_month, 'Days'),
+            (Icons.health_and_safety, 'Health'),
+            (Icons.settings, 'Settings'),
+          ].indexed)
+            PixelTab(icon: icon, label: label, color: _tabColors[i]),
+        ],
+      ),
+    );
+  }
+}
+
+class PixelTab {
+  const PixelTab({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+}
+
+/// The footer, held clear of the phone's rounded corners.
+class PixelTabBar extends StatelessWidget {
+  const PixelTabBar({
+    super.key,
+    required this.tabs,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final List<PixelTab> tabs;
+  final int selected;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.paddingOf(context).bottom;
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Pixel.bar,
+        border: Border(top: BorderSide(color: Pixel.edgeLight, width: 3)),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(14, 7, 14, inset > 0 ? 14 : 6),
+        child: Row(
+          children: [
+            for (final (i, tab) in tabs.indexed)
+              Expanded(
+                // Longer labels get a little more room.
+                flex: 10 + tab.label.length,
+                child: _item(i, tab),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _item(int i, PixelTab tab) {
+    final on = i == selected;
+    return Semantics(
+      button: true,
+      selected: on,
+      child: GestureDetector(
+        key: Key('tab-${tab.label}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onSelected(i),
+        child: Container(
+          height: 50,
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          decoration: BoxDecoration(
+            color: on ? PixelFill.tint(tab.color, 0.5) : Colors.transparent,
+            border: Border.all(
+              color: on ? tab.color : Colors.transparent,
+              width: 2,
             ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              PixelIcon(
+                tab.icon,
+                size: 24,
+                color: on ? Pixel.cream : tab.color,
+              ),
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  tab.label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontFamily: pixelFont,
+                    fontSize: 15,
+                    height: 1,
+                    color: on ? Pixel.cream : Pixel.muted,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

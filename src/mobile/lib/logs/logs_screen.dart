@@ -12,6 +12,21 @@ import 'logs_client.dart';
 
 enum _Range { any, before, after, between }
 
+/// The icon and color for a log event type.
+(IconData, Color) eventStyle(String type) => switch (type) {
+  '' => (Icons.apps, Pixel.goldLight),
+  'session_start' => (Icons.power_settings_new, Pixel.green),
+  'settings_save' => (Icons.settings, Pixel.purple),
+  'feed_now' => (Icons.restaurant, Pixel.orange),
+  'round_win' => (Icons.emoji_events, Pixel.gold),
+  'round_lose' => (Icons.cancel, Pixel.red),
+  'dispense' => (Icons.download, Pixel.teal),
+  'locked_press' => (Icons.lock, Pixel.pink),
+  'stopped_press' => (Icons.stop, Pixel.red),
+  'health_check' => (Icons.health_and_safety, Pixel.green),
+  _ => (Icons.article, Pixel.goldLight),
+};
+
 /// Stories US-L12 and US-L13 in `spec/stories.md`.
 class LogsScreen extends StatefulWidget {
   const LogsScreen({
@@ -247,7 +262,7 @@ class _LogsScreenState extends State<LogsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        flexibleSpace: const WoodBar(),
+        flexibleSpace: const PixelBar(),
         title: const Text('Logs'),
         actions: [
           IconButton(
@@ -282,21 +297,11 @@ class _LogsScreenState extends State<LogsScreen> {
     );
   }
 
-  String _routeLabel(String address) {
-    if (address.isEmpty) return 'Not connected';
-    final host = machineUri(address)?.host ?? address;
-    if (host == '127.0.0.1' || host == 'localhost') return 'This computer';
-    if (host == '10.42.0.1' || host.toLowerCase().contains('crowfeed')) {
-      return 'CrowFeed hotspot';
-    }
-    return 'Home Wi-Fi';
-  }
-
   Widget _statsCard() {
     final stats = _stats;
     return Container(
       padding: const EdgeInsets.all(10),
-      decoration: const WoodDecoration(frame: Pixel.teal, width: 3),
+      decoration: const PixelFill(frame: Pixel.teal, width: 3),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -317,7 +322,6 @@ class _LogsScreenState extends State<LogsScreen> {
           ),
           const SizedBox(height: 4),
           Text(_address.isEmpty ? 'Machine Not Connected' : 'Address: $_address'),
-          Text('Route: ${_routeLabel(_address)}'),
           if ((stats?.hostname ?? '').isNotEmpty) Text('Hostname: ${stats!.hostname}'),
           if ((stats?.model ?? '').isNotEmpty) Text('Model: ${stats!.model}'),
           const SizedBox(height: 4),
@@ -339,38 +343,22 @@ class _LogsScreenState extends State<LogsScreen> {
     required List<T> values,
     required String Function(T) name,
     required ValueChanged<T> onChanged,
-    IconData Function(T)? icon,
+    required (IconData, Color) Function(T) style,
   }) {
-    return DropdownButtonFormField<T>(
-      icon: const PixelIcon(Icons.arrow_drop_down),
-      borderRadius: BorderRadius.zero,
+    return PixelDropdown<T>(
       key: ValueKey('$label:$value'),
-      initialValue: value,
-      isExpanded: true,
-      decoration: InputDecoration(labelText: label),
-      items: [
+      label: label,
+      value: value,
+      options: [
         for (final item in values)
-          DropdownMenuItem(
-            value: item,
-            child: icon == null
-                ? Text(name(item), overflow: TextOverflow.ellipsis)
-                : Row(
-                    children: [
-                      PixelIcon(icon(item), size: 20, color: Pixel.goldLight),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          name(item),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
+          PixelOption(
+            item,
+            name(item),
+            icon: style(item).$1,
+            color: style(item).$2,
           ),
       ],
-      onChanged: (picked) {
-        if (picked != null) onChanged(picked);
-      },
+      onChanged: onChanged,
     );
   }
 
@@ -411,6 +399,7 @@ class _LogsScreenState extends State<LogsScreen> {
                 value: _eventType,
                 values: _eventTypes,
                 name: (type) => type.isEmpty ? 'All' : titleCase(type),
+                style: eventStyle,
                 onChanged: (type) {
                   setState(() => _eventType = type);
                   _reload();
@@ -424,7 +413,9 @@ class _LogsScreenState extends State<LogsScreen> {
                 value: _part,
                 values: parts,
                 name: (part) => part.isEmpty ? 'All' : titleCase(part),
-                icon: (part) => part.isEmpty ? Icons.apps : partIcon(part),
+                style: (part) => part.isEmpty
+                    ? (Icons.apps, Pixel.goldLight)
+                    : (partIcon(part), Pixel.accentFor(part)),
                 onChanged: (part) {
                   setState(() => _part = part);
                   widget.onPartChanged?.call(part);
@@ -445,6 +436,7 @@ class _LogsScreenState extends State<LogsScreen> {
         ),
         const SizedBox(height: 10),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
               flex: 2,
@@ -457,6 +449,12 @@ class _LogsScreenState extends State<LogsScreen> {
                   _Range.before => 'Before',
                   _Range.after => 'After',
                   _Range.between => 'Between',
+                },
+                style: (range) => switch (range) {
+                  _Range.any => (Icons.all_inclusive, Pixel.goldLight),
+                  _Range.before => (Icons.fast_rewind, Pixel.orange),
+                  _Range.after => (Icons.fast_forward, Pixel.green),
+                  _Range.between => (Icons.schedule, Pixel.teal),
                 },
                 onChanged: (range) {
                   setState(() => _range = range);
@@ -517,12 +515,12 @@ class _LogsScreenState extends State<LogsScreen> {
                 flex: widths[i],
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(
+                  child: FoodText(
                     cells[i],
                     style: TextStyle(
                       fontSize: header ? 17 : 15,
                       height: 1.05,
-                      color: header ? Pixel.ink : Pixel.cream,
+                      color: header ? Pixel.goldLight : Pixel.cream,
                     ),
                   ),
                 ),
@@ -533,16 +531,14 @@ class _LogsScreenState extends State<LogsScreen> {
     }
 
     return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: Pixel.gold, width: 2),
-      ),
+      decoration: const PixelFill(frame: Pixel.edgeLight, shadow: true),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           row(
             const ['Time', 'Event', 'Part', 'Details'],
             header: true,
-            color: Pixel.blue,
+            color: Pixel.selected,
           ),
           for (final (index, event) in _events.indexed)
             row([
@@ -550,7 +546,7 @@ class _LogsScreenState extends State<LogsScreen> {
               titleCase(event.eventType),
               event.part.isEmpty ? '—' : titleCase(event.part),
               event.details.isEmpty ? '—' : event.details,
-            ], color: index.isEven ? Pixel.woodDark : Pixel.ink),
+            ], color: index.isEven ? Pixel.panel : Pixel.panelAlt),
         ],
       ),
     );

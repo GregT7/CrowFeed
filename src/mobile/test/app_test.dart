@@ -61,7 +61,7 @@ void main() {
       tester.widget<Text>(find.byKey(const Key('current-view'))).data!;
 
   Future<void> openTab(WidgetTester tester, String tab) async {
-    await tester.tap(find.widgetWithText(NavigationDestination, tab));
+    await tester.tap(find.byKey(Key('tab-$tab')));
     await tester.pumpAndSettle();
   }
 
@@ -70,7 +70,7 @@ void main() {
   ) async {
     await openApp(tester);
     expect(find.widgetWithText(AppBar, 'Live View'), findsOneWidget);
-    final bar = tester.getRect(find.byType(NavigationBar));
+    final bar = tester.getRect(find.byType(PixelTabBar));
     expect(bar.bottom, 640);
     expect(find.text('Machine IP Address'), findsOneWidget);
     expect(find.text('Connect'), findsOneWidget);
@@ -103,7 +103,7 @@ void main() {
 
     await openTab(tester, 'Live');
     expect(find.widgetWithText(AppBar, 'Live View'), findsOneWidget);
-    expect(find.byType(NavigationDestination), findsNWidgets(6));
+    expect(tester.widget<PixelTabBar>(find.byType(PixelTabBar)).tabs, hasLength(6));
   });
 
   testWidgets('live view asks for an address it can use', (tester) async {

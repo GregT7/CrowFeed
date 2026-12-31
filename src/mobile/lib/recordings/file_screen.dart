@@ -234,7 +234,7 @@ class _RecordingFileScreenState extends State<RecordingFileScreen> {
     final (_, accent) = fileStyle(widget.file);
     return Scaffold(
       appBar: AppBar(
-        flexibleSpace: const WoodBar(),
+        flexibleSpace: const PixelBar(),
         leading: IconButton(
           tooltip: 'Back to Folder',
           icon: const PixelIcon(Icons.arrow_back),
@@ -269,7 +269,7 @@ class _RecordingFileScreenState extends State<RecordingFileScreen> {
     switch (_view) {
       case FileView.image:
         return ColoredBox(
-          color: Pixel.ink,
+          color: Pixel.field,
           child: InteractiveViewer(
             minScale: 1,
             maxScale: 8,
@@ -366,7 +366,7 @@ class _RecordingFileScreenState extends State<RecordingFileScreen> {
               ),
             if (entry.details.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text(entry.details, style: _mono),
+              FoodText(entry.details, style: _mono),
             ],
           ],
         ),

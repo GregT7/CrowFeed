@@ -24,7 +24,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const CrowFeedApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
+    await tester.tap(find.byKey(const Key('tab-Settings')));
     await tester.pumpAndSettle();
   }
 
@@ -96,6 +96,13 @@ void main() {
       MaterialApp(
         theme: pixelTheme(),
         home: SettingsScreen(
+          loadCameras: (_) async => const CameraList(
+            cameras: [
+              MachineCamera(id: 'display', name: 'Game Display'),
+              MachineCamera(id: 'csi', name: 'CSI camera'),
+            ],
+            main: 'csi',
+          ),
           loadSettings: (_) async => start,
           saveSettings: (_, settings) async => saved = settings,
           loadStock: (_) async => MachineStock(
@@ -182,6 +189,13 @@ void main() {
       MaterialApp(
         theme: pixelTheme(),
         home: SettingsScreen(
+          loadCameras: (_) async => const CameraList(
+            cameras: [
+              MachineCamera(id: 'display', name: 'Game Display'),
+              MachineCamera(id: 'csi', name: 'CSI camera'),
+            ],
+            main: 'csi',
+          ),
           loadSettings: (_) async => start,
           saveSettings: (_, settings) async => saved = settings,
           loadStock: (_) async => throw Exception('no stock'),
