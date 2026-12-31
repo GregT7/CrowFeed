@@ -93,6 +93,16 @@ def main() -> int:
     bigger.restore(saved)
     check("starting_stock shift", bigger.stock.remaining()["peanuts"] == 11, str(bigger.stock.remaining()))
 
+    check("loaded shift", bigger.stock.loaded()["peanuts"] == 12, str(bigger.stock.loaded()))
+
+    first.stock.set_remaining("grapes", 7)
+    first.stock.apply_dispense("grapes")
+    first.stock.set_remaining("grapes", 6)  # An unchanged count is not a refill.
+    refilled = RoundController(dict(base_cfg))
+    refilled.restore(json.loads(json.dumps(first.snapshot())))
+    check("loaded survives restart", refilled.stock.loaded()["grapes"] == 7, str(refilled.stock.loaded()))
+    check("remaining survives restart", refilled.stock.remaining()["grapes"] == 6)
+
     with tempfile.TemporaryDirectory() as tmp:
         config_path = Path(tmp) / "config.json"
         shutil.copy(ROOT / "config.json", config_path)

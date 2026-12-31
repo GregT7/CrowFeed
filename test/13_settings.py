@@ -132,6 +132,7 @@ def main() -> int:
             expected = {
                 "ok": True,
                 "stock": {food: starting for food in foods},
+                "loaded": {food: starting for food in foods},
                 "starting_stock": starting,
                 "total_rewards": 0,
             }
@@ -203,6 +204,8 @@ def main() -> int:
             )
             check("PUT stock", status == 200 and body.get("stock", {}).get("peanuts") == 4, str(body))
             check("stock grapes", body.get("stock", {}).get("grapes") == 6, str(body))
+            check("loaded follows edit", body.get("loaded", {}).get("grapes") == 6, str(body))
+            check("loaded kept for others", body.get("loaded", {}).get("blueberries") == starting, str(body))
             check("applied mute", app.hardware.audio.muted is True)
             saved = load_config(config_path)
             check("persisted display_width", saved.get("display_width") == 1280, str(saved.get("display_width")))

@@ -67,6 +67,14 @@ String formatDuration(double seconds) {
   return '$minutes:$rest';
 }
 
+/// A spelled-out length of time such as `3 min 20 sec`.
+String formatElapsed(int seconds) {
+  final total = seconds < 0 ? 0 : seconds;
+  final hours = total ~/ 3600;
+  final rest = '${total % 3600 ~/ 60} min ${total % 60} sec';
+  return hours > 0 ? '$hours hr $rest' : rest;
+}
+
 /// Turns `session_start` into `Session Start`.
 String titleCase(String raw) {
   return raw

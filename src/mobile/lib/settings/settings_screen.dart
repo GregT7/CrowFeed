@@ -499,11 +499,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _show(saved);
         final stock = _stock;
         if (stock != null) {
+          // Only edited foods, so the others keep their loaded amounts.
           final counts = {
             for (final food in knownFoods)
-              food: int.parse(_stockFields[food]!.text.trim()),
+              if (int.parse(_stockFields[food]!.text.trim()) != stock.of(food))
+                food: int.parse(_stockFields[food]!.text.trim()),
           };
-          if (knownFoods.any((food) => counts[food] != stock.of(food))) {
+          if (counts.isNotEmpty) {
             final updated = await widget.saveStock(machine, counts);
             if (!mounted) return;
             for (final food in knownFoods) {

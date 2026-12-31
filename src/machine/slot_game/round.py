@@ -248,6 +248,7 @@ class RoundController:
         """The session state needed to pick up where this game left off."""
         return {
             "stock": self.stock.remaining(),
+            "loaded": self.stock.loaded(),
             "starting_stock": self.stock.starting_stock,
             "total_rewards": self.stock.total_rewards,
             "roll_limit": self.roll_limit,
@@ -264,6 +265,7 @@ class RoundController:
             saved.get("stock") or {},
             int(saved.get("total_rewards", 0)),
             saved.get("starting_stock"),
+            saved.get("loaded"),
         )
         old_limit = int(saved.get("roll_limit", self.roll_limit))
         left = int(saved.get("rolls_left", self.rolls_left)) + (self.roll_limit - old_limit)

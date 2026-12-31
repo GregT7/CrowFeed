@@ -225,9 +225,20 @@ class MachineStock {
     required this.stock,
     required this.startingStock,
     required this.totalRewards,
+    this.loaded = const {},
   });
 
   final Map<String, int> stock;
+
+  /// Servings of each food when its hopper was last filled.
+  final Map<String, int> loaded;
+
+  /// Servings left out of those loaded, such as `5/7`.
+  String ratio(String food) {
+    final left = of(food);
+    final full = loaded[food] ?? startingStock;
+    return '$left/${full < left ? left : full}';
+  }
   final int startingStock;
   final int totalRewards;
 
@@ -238,7 +249,13 @@ class MachineStock {
 
   factory MachineStock.fromJson(Map<String, dynamic> json) {
     final raw = json['stock'] as Map;
+    final loaded = json['loaded'];
     return MachineStock(
+      loaded: {
+        if (loaded is Map)
+          for (final entry in loaded.entries)
+            '${entry.key}': (entry.value as num).toInt(),
+      },
       stock: {
         for (final entry in raw.entries)
           '${entry.key}': (entry.value as num).toInt(),

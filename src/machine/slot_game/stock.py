@@ -19,6 +19,8 @@ class Stock:
         self.cutoff = int(cutoff)
         # Hoppers keep a count even when a food is off the reels, so Feed Now can still drop it.
         self._remaining = {food: self.starting_stock for food in FOODS}
+        # What each hopper held when it was last filled.
+        self._loaded = dict(self._remaining)
         self.total_rewards = 0
 
     def available(self) -> tuple[str, ...]:
@@ -42,16 +44,29 @@ class Stock:
     def remaining(self) -> dict:
         return dict(self._remaining)
 
+    def loaded(self) -> dict:
+        """Servings of each food when its hopper was last filled."""
+        return dict(self._loaded)
+
     def set_remaining(self, food: str, count: int) -> None:
-        """Set how many servings of [food] are left."""
+        """Set how many servings of [food] are left. A new count is a refill."""
         if food not in self._remaining:
             raise KeyError(f"unknown food: {food!r}")
-        self._remaining[food] = max(0, int(count))
+        count = max(0, int(count))
+        if count != self._remaining[food]:
+            self._loaded[food] = count
+        self._remaining[food] = count
 
     def is_stopped(self) -> bool:
         return not self.can_start_round()
 
-    def restore(self, remaining: dict, total_rewards: int, starting_stock: Optional[int] = None) -> None:
+    def restore(
+        self,
+        remaining: dict,
+        total_rewards: int,
+        starting_stock: Optional[int] = None,
+        loaded: Optional[dict] = None,
+    ) -> None:
         """Put back servings saved before a restart.
 
         A changed starting_stock shifts each saved count by the same amount.
@@ -60,6 +75,10 @@ class Stock:
         for food in FOODS:
             if food in remaining:
                 self._remaining[food] = max(0, int(remaining[food]) + shift)
+                filled = self._loaded[food]
+                if loaded and food in loaded:
+                    filled = int(loaded[food]) + shift
+                self._loaded[food] = max(filled, self._remaining[food])
         self.total_rewards = max(0, int(total_rewards))
 
     def set_cutoff(self, cutoff: int) -> None:
@@ -70,3 +89,4 @@ class Stock:
         self.foods = tuple(foods)
         for food in FOODS:
             self._remaining.setdefault(food, self.starting_stock)
+            self._loaded.setdefault(food, self.starting_stock)

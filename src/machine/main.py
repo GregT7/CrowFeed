@@ -342,6 +342,7 @@ class CrowFeedApp:
             return {
                 "ok": True,
                 "stock": {food: remaining.get(food, stock.starting_stock) for food in FOODS},
+                "loaded": stock.loaded(),
                 "starting_stock": stock.starting_stock,
                 "total_rewards": stock.total_rewards,
             }
@@ -365,6 +366,7 @@ class CrowFeedApp:
             return {
                 "ok": True,
                 "stock": {food: remaining.get(food, stock.starting_stock) for food in FOODS},
+                "loaded": stock.loaded(),
                 "starting_stock": stock.starting_stock,
                 "total_rewards": stock.total_rewards,
             }

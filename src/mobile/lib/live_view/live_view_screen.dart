@@ -7,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../cache.dart';
 import '../format.dart';
+import '../health/health_screen.dart' show partIcon;
 import '../logs/logs_client.dart';
+import '../logs/logs_screen.dart' show eventStyle;
 import '../recordings/recordings_client.dart';
 import '../recordings/recordings_screen.dart';
 import '../settings/machine_settings.dart';
@@ -70,6 +72,7 @@ class LiveViewScreen extends StatefulWidget {
     this.client,
     this.connection,
     this.feedNow = feedMachine,
+    this.loadStock = loadMachineStock,
     this.logsClient,
     this.findMachine = discoverLocalMachine,
   });
@@ -85,6 +88,9 @@ class LiveViewScreen extends StatefulWidget {
 
   /// Drops one serving of the chosen food. Tests can pass a stub.
   final Future<void> Function(Uri machine, String food) feedNow;
+
+  /// Reads how much of each food is left. Tests can pass a stub.
+  final Future<MachineStock> Function(Uri machine) loadStock;
 
   /// Live logs and session stats. Tests can pass a stub.
   final LogsClient? logsClient;
@@ -133,6 +139,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   String _feedFood = 'peanuts';
   bool _pickingFood = false;
   String? _feedError;
+  MachineStock? _stock;
 
   List<MachineCamera> get _views => _link.views?.cameras ?? const [];
 
@@ -274,6 +281,8 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
         ..left = true;
       _frame = null;
       _picking = false;
+      _pickingFood = false;
+      _stock = null;
       _recording = false;
       _recordBusy = false;
       _recordError = null;
@@ -431,6 +440,19 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       });
     } on Exception {
       // Watching can continue if the recorder status is late.
+    }
+  }
+
+  Future<void> _openFoodPicker() async {
+    final machine = _link.machine;
+    if (machine == null) return;
+    setState(() => _pickingFood = true);
+    try {
+      final stock = await widget.loadStock(machine);
+      if (mounted && _link.machine == machine) setState(() => _stock = stock);
+    } on Exception {
+      // The picker still works without counts.
+      if (mounted) setState(() => _stock = null);
     }
   }
 
@@ -601,7 +623,10 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                 left: 12,
                 right: 12,
                 child: Container(
-                  decoration: const PixelFill(fill: Pixel.failFill, frame: Pixel.red),
+                  decoration: const PixelFill(
+                    fill: Pixel.failFill,
+                    frame: Pixel.red,
+                  ),
                   padding: const EdgeInsets.all(8),
                   child: Text(
                     _feedError ?? _recordError!,
@@ -613,49 +638,64 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOut,
               left: _link.controlsHidden
-                  ? -80
+                  ? -140
                   : 12 + MediaQuery.paddingOf(context).left,
               bottom: 16,
               child: IgnorePointer(
                 ignoring: _link.controlsHidden,
-                child: Column(
+                child: Row(
                   key: const Key('live-controls'),
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    _control(
-                      tooltip: _link.muted ? 'Turn Sound On' : 'Turn Sound Off',
-                      icon: _link.muted ? Icons.volume_off : Icons.volume_up,
-                      onPressed: () =>
-                          setState(() => _link.muted = !_link.muted),
+                    Column(
+                      key: const Key('live-controls-left'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _control(
+                          tooltip: _link.muted
+                              ? 'Turn Sound On'
+                              : 'Turn Sound Off',
+                          icon: _link.muted
+                              ? Icons.volume_off
+                              : Icons.volume_up,
+                          onPressed: () =>
+                              setState(() => _link.muted = !_link.muted),
+                        ),
+                        if (others.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          _control(
+                            tooltip: 'Change View',
+                            icon: Icons.grid_view,
+                            onPressed: () => setState(() => _picking = true),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        _control(
+                          tooltip: _recording ? 'Stop Recording' : 'Record',
+                          icon: _recording ? Icons.stop : Icons.circle,
+                          color: _recording ? Pixel.orange : Pixel.red,
+                          onPressed: _recordBusy ? null : _toggleRecord,
+                        ),
+                      ],
                     ),
-                    if (others.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      _control(
-                        tooltip: 'Change View',
-                        icon: Icons.grid_view,
-                        onPressed: () => setState(() => _picking = true),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    _control(
-                      tooltip: _recording ? 'Stop Recording' : 'Record',
-                      icon: _recording ? Icons.stop : Icons.circle,
-                      color: _recording ? Pixel.orange : Pixel.red,
-                      onPressed: _recordBusy ? null : _toggleRecord,
-                    ),
-                    const SizedBox(height: 10),
-                    _control(
-                      tooltip: 'Feed Now',
-                      icon: Icons.restaurant,
-                      onPressed: _feeding
-                          ? null
-                          : () => setState(() => _pickingFood = true),
-                    ),
-                    const SizedBox(height: 10),
-                    _control(
-                      tooltip: _logsOpen ? 'Hide Logs' : 'Show Logs',
-                      icon: Icons.list_alt,
-                      onPressed: _toggleLogs,
+                    const SizedBox(width: 10),
+                    Column(
+                      key: const Key('live-controls-right'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _control(
+                          tooltip: _logsOpen ? 'Hide Logs' : 'Show Logs',
+                          icon: Icons.list_alt,
+                          onPressed: _toggleLogs,
+                        ),
+                        const SizedBox(height: 10),
+                        _control(
+                          tooltip: 'Feed Now',
+                          icon: Icons.restaurant,
+                          onPressed: _feeding ? null : _openFoodPicker,
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -695,47 +735,179 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     final foods = _sessionStats['feed_now_by_food'];
     final byFood = foods is Map ? foods : const {};
     final seconds = (_sessionStats['session_seconds'] as num?)?.toInt() ?? 0;
-    final clock =
-        '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Container(
-        key: const Key('live-logs'),
-        width: 280,
-        margin: const EdgeInsets.fromLTRB(72, 12, 12, 12),
-        decoration: const PixelFill(frame: Pixel.edgeLight),
-        padding: const EdgeInsets.all(10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Session ${_sessionStats['session_number'] ?? '—'}'),
-            Text('Session Time: $clock'),
-            Text('Feed Now: ${_sessionStats['feed_now_total'] ?? 0}'),
-            Text(
-              'Peanuts: ${byFood['peanuts'] ?? 0}  '
-              'Blueberries: ${byFood['blueberries'] ?? 0}',
-            ),
-            Text(
-              'Grapes: ${byFood['grapes'] ?? 0}  '
-              'Mealworms: ${byFood['mealworms'] ?? 0}',
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: ListView(
-                children: [
-                  for (final event in _liveEvents)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Text(
-                        '${titleCase(event.eventType)}'
-                        '${event.details.isEmpty ? '' : ' · ${event.details}'}',
+    final total = (_sessionStats['feed_now_total'] as num?)?.toInt() ?? 0;
+    final session = _sessionStats['session_number'];
+    return GestureDetector(
+      key: const Key('live-logs-barrier'),
+      behavior: HitTestBehavior.opaque,
+      onTap: _toggleLogs,
+      onHorizontalDragEnd: (_) {},
+      child: ColoredBox(
+        color: Colors.black.withValues(alpha: 0.5),
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(28, 16, 12, 16),
+            child: GestureDetector(
+              onTap: () {},
+              child: Container(
+                key: const Key('live-logs'),
+                constraints: const BoxConstraints(maxWidth: 520),
+                decoration: const PixelFill(
+                  frame: Pixel.teal,
+                  width: 4,
+                  shadow: true,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      key: const Key('live-logs-header'),
+                      decoration: BoxDecoration(
+                        color: PixelFill.tint(Pixel.teal, 0.5),
+                        border: const Border(
+                          bottom: BorderSide(color: Pixel.teal, width: 3),
+                        ),
+                      ),
+                      padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+                      child: Row(
+                        children: [
+                          const PixelIcon(
+                            Icons.list_alt,
+                            size: 22,
+                            color: Pixel.cream,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              session == null ? 'Logs' : 'Session $session',
+                              style: const TextStyle(
+                                color: Pixel.cream,
+                                fontSize: 23,
+                                shadows: [
+                                  Shadow(
+                                    color: Pixel.ink,
+                                    offset: Offset(2, 2),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Close Logs',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _toggleLogs,
+                            icon: const PixelIcon(
+                              Icons.close,
+                              size: 20,
+                              color: Pixel.cream,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                ],
+                    Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text('Session Time: ${formatElapsed(seconds)}'),
+                          Text(
+                            'Feed Now: $total food '
+                            '${total == 1 ? 'item' : 'items'}',
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              for (final food in knownFoods)
+                                Expanded(
+                                  child: Semantics(
+                                    label: titleCase(food),
+                                    child: Container(
+                                      key: Key('fed-$food'),
+                                      margin: const EdgeInsets.symmetric(
+                                        horizontal: 2,
+                                      ),
+                                      padding: const EdgeInsets.all(3),
+                                      decoration: const PixelFill(
+                                        fill: Pixel.field,
+                                        width: 2,
+                                        sunken: true,
+                                      ),
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            FoodIcon(food, size: 24),
+                                            const SizedBox(width: 3),
+                                            Text('${byFood[food] ?? 0}'),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: _liveEvents.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'No logs yet.',
+                                style: TextStyle(color: Pixel.muted),
+                              ),
+                            )
+                          : ListView.builder(
+                              itemCount: _liveEvents.length,
+                              itemBuilder: (_, i) =>
+                                  _logLine(_liveEvents[i], i.isEven),
+                            ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ],
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _logLine(LogEvent event, bool shaded) {
+    var (icon, color) = eventStyle(event.eventType);
+    if (event.part.isNotEmpty &&
+        (event.eventType == 'health_check' || icon == Icons.article)) {
+      icon = partIcon(event.part);
+    }
+    return Container(
+      color: shaded ? Pixel.field : Pixel.panelAlt,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          PixelIcon(icon, size: 22, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  formatTimestamp(event.timestamp),
+                  style: const TextStyle(fontSize: 14, color: Pixel.muted),
+                ),
+                FoodText(
+                  '${titleCase(event.eventType)}'
+                  '${event.details.isEmpty ? '' : ' · ${event.details}'}',
+                  style: const TextStyle(fontSize: 17, height: 1.15),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -749,40 +921,64 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       child: ColoredBox(
         color: Colors.black.withValues(alpha: 0.75),
         child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 320),
-            child: PixelPanel(
-            title: 'Feed Now',
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Choose a food, then drop it.'),
-                const SizedBox(height: 12),
-                for (final food in knownFoods)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: PixelToggle(
-                      key: Key('feed-$food'),
-                      on: _feedFood == food,
-                      onTap: () => setState(() => _feedFood = food),
-                      child: Row(
-                        children: [
-                          FoodIcon(food, size: 32),
-                          const SizedBox(width: 8),
-                          Text(titleCase(food)),
-                        ],
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: GestureDetector(
+                onTap: () {},
+                child: PixelPanel(
+                  key: const Key('food-panel'),
+                  title: 'Feed Now',
+                  icon: Icons.restaurant,
+                  accent: Pixel.orange,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 8),
+                      const Text('Choose a food, then drop it.'),
+                      const SizedBox(height: 12),
+                      for (final food in knownFoods)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: PixelToggle(
+                            key: Key('feed-$food'),
+                            on: _feedFood == food,
+                            onTap: () => setState(() => _feedFood = food),
+                            child: Row(
+                              children: [
+                                FoodIcon(food, size: 32),
+                                const SizedBox(width: 8),
+                                Expanded(child: Text(titleCase(food))),
+                                if (_stock case final stock?)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 4),
+                                    child: Text(
+                                      stock.ratio(food),
+                                      key: Key('feed-stock-$food'),
+                                      style: TextStyle(
+                                        color: stock.of(food) > 0
+                                            ? Pixel.goldLight
+                                            : const Color(0xFFFF8A7E),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 4),
+                      FilledButton(
+                        key: const Key('feed-drop'),
+                        onPressed: _feeding ? null : _dropFood,
+                        child: Text(_feeding ? 'Dropping...' : 'Drop Food'),
                       ),
-                    ),
+                    ],
                   ),
-                FilledButton(
-                  key: const Key('feed-drop'),
-                  onPressed: _feeding ? null : _dropFood,
-                  child: Text(_feeding ? 'Dropping...' : 'Drop Food'),
                 ),
-              ],
+              ),
             ),
-          ),
           ),
         ),
       ),

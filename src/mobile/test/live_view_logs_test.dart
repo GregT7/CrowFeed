@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:crowfeed/cache.dart';
+import 'package:crowfeed/format.dart';
 import 'package:crowfeed/live_view/cameras.dart';
 import 'package:crowfeed/live_view/live_view_screen.dart';
 import 'package:crowfeed/logs/logs_client.dart';
@@ -52,8 +53,20 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.byKey(const Key('live-logs')), findsOneWidget);
     expect(find.text('Session 3'), findsOneWidget);
-    expect(find.textContaining('Session Time:'), findsOneWidget);
-    expect(find.text('Feed Now: 0'), findsOneWidget);
+    expect(find.text('Session Time: 1 min 15 sec'), findsOneWidget);
+    expect(find.text('Feed Now: 0 food items'), findsOneWidget);
+
+    logs.push();
+    await tester.pump();
+    expect(find.text(formatTimestamp(_time)), findsOneWidget);
+    expect(find.byIcon(Icons.videocam), findsOneWidget);
+
+    await tester.tap(find.text('Session 3'));
+    await tester.pump();
+    expect(find.byKey(const Key('live-logs')), findsOneWidget);
+    await tester.tapAt(const Offset(8, 300));
+    await tester.pump();
+    expect(find.byKey(const Key('live-logs')), findsNothing);
 
     await tester.tap(find.byTooltip('Feed Now'));
     await tester.pump();
@@ -73,21 +86,47 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(logs.drops, ['peanuts', 'grapes']);
-    expect(find.text('Feed Now: 2'), findsOneWidget);
-    expect(find.textContaining('Peanuts: 1'), findsOneWidget);
-    expect(find.textContaining('Grapes: 1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Show Logs'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Feed Now: 2 food items'), findsOneWidget);
+    for (final food in ['peanuts', 'grapes']) {
+      expect(
+        find.descendant(
+          of: find.byKey(Key('fed-$food')),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
+      );
+    }
 
-    await tester.tap(find.byTooltip('Hide Logs'));
+    await tester.tap(find.byTooltip('Close Logs'));
     await tester.pump();
     expect(find.byKey(const Key('live-logs')), findsNothing);
   });
 }
+
+const _time = '2026-12-30T18:00:00Z';
 
 class _FakeLogs extends LogsClient {
   _FakeLogs();
 
   final drops = <String>[];
   final _events = StreamController<LogSnapshot>.broadcast();
+
+  void push() => _events.add(
+    const LogSnapshot(
+      events: [
+        LogEvent(
+          timestamp: _time,
+          eventType: 'health_check',
+          details: 'OK',
+          part: 'camera',
+        ),
+      ],
+      stats: LogStats(),
+    ),
+  );
 
   @override
   Future<Map<String, dynamic>> fetchSession(Uri machine) async {
