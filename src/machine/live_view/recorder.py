@@ -590,6 +590,7 @@ class Recorder:
         self._extra_sources: dict[str, tuple[str, str, float]] = {}
         self._extras: dict[str, _ExtraCamera] = {}
         self._media = MediaCache()
+        self._default_view = ""
 
     def add_camera(self, camera_id: str, name: str = "", fps: float = 0.0) -> str:
         """Record another camera view to its own AVI and still."""
@@ -609,7 +610,8 @@ class Recorder:
         with self._lock:
             return self._folder.name if self._folder is not None else None
 
-    def start(self) -> dict:
+    def start(self, default_view: str = "") -> dict:
+        """Start recording. default_view picks the preview and main playback."""
         with self._lock:
             if self._active:
                 raise RecordingError("already recording", 409)
@@ -619,6 +621,7 @@ class Recorder:
             created = utc_now()
             self._folder = folder
             self._created = created
+            self._default_view = str(default_view or "")[:80]
             self._still = b""
             self._screen_still = b""
             self._video_start = 0.0
@@ -842,6 +845,8 @@ class Recorder:
             still = None
             if target == track_file(directory, meta, "screen"):
                 still = track_file(directory, meta, "screen_still")
+            elif target == track_file(directory, meta, "camera") and meta.get("main_view"):
+                still = track_file(directory, meta, "still")
             elif target != track_file(directory, meta, "camera"):
                 mapped = meta.get("files") or {}
                 for key, value in mapped.items():
@@ -892,6 +897,17 @@ class Recorder:
         if media["mic"]:
             media["audio"] = directory / media["mic"]
         if not filename:
+            view = str(meta.get("main_view") or "")
+            name = track_file(directory, meta, view) if view else None
+            if name:
+                path = directory / name
+                media.update(camera=name, video=path, fps=avi_fps(path) or fps)
+                if view == "screen":
+                    media["video_start"] = float(meta.get("screen_start") or 0.0)
+                for extra in meta.get("extra_cameras") or []:
+                    if isinstance(extra, dict) and extra.get("key") == view:
+                        media["fps"] = float(extra.get("fps") or media["fps"])
+                        media["video_start"] = float(extra.get("start") or 0.0)
             return media
 
         name = safe_name(filename)
@@ -1244,10 +1260,23 @@ class Recorder:
             extras.append(
                 {"id": extra.camera_id, "key": extra.key, "name": extra.name, "fps": extra.fps, "start": extra.start}
             )
+        view = {}
+        main_still = STILL_NAME
+        if self._default_view:
+            view["default_view"] = self._default_view
+            key = "screen" if self._default_view == "display" else ""
+            extra = self._extras.get(self._default_view)
+            if extra is not None:
+                key = extra.key
+            # A view that recorded nothing leaves the main camera in place.
+            if key and key in files and f"{key}_still" in files:
+                view["main_view"] = key
+                main_still = files[f"{key}_still"]
         return {
             "created": created,
             "updated": updated,
-            "main_still": STILL_NAME,
+            "main_still": main_still,
+            **view,
             "files": files,
             "extra_cameras": extras,
             "video_start": self._video_start,

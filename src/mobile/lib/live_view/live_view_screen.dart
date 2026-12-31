@@ -465,7 +465,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     });
     try {
       if (starting) {
-        await client.start();
+        await client.start(defaultView: await loadDefaultView());
       } else {
         await client.stop();
       }

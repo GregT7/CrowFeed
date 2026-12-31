@@ -225,6 +225,25 @@ def check_extra_cameras_and_files(root: Path, failures: list) -> None:
             if reply.status_code != status:
                 failures.append(f"playback of {query} status {reply.status_code}")
 
+        for view, video, still in (
+            ("usb", "usb_camera.avi", "usb_camera_still.jpg"),
+            ("display", "main_camera.avi", "main_camera_still.jpg"),
+        ):
+            chosen = client.post("/recordings/start", json={"default_view": view}).get_json()["folder"]
+            time.sleep(0.4)
+            client.post("/recordings/stop")
+            saved = json.loads((recordings / chosen / "recording.json").read_text(encoding="utf-8"))
+            if saved.get("default_view") != view or saved.get("main_still") != still:
+                failures.append(f"default view {view} saved {saved!r}")
+            info = client.get(f"/recordings/{chosen}/playback").get_json()
+            if info.get("camera") != video or not info.get("has_audio") or info.get("mic") != "microphone.wav":
+                failures.append(f"default view {view} playback {info!r}")
+            recorder = app.config["CROWFEED_RECORDER"]
+            if recorder.preview_path(chosen).name != still:
+                failures.append(f"default view {view} preview")
+            if recorder.preview_path(chosen, "main_camera.avi").name != "main_camera_still.jpg":
+                failures.append(f"default view {view} changed the main camera preview")
+
         (session / "main_camera.avi").unlink()
         (session / "combined.mp4").write_bytes(b"x")
         recorder = app.config["CROWFEED_RECORDER"]

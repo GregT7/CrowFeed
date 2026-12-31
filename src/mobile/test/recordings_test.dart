@@ -179,6 +179,14 @@ final _jpeg = Uint8List.fromList([
   0xd9,
 ]);
 
+Future<void> _openFiles(WidgetTester tester) async {
+  final toggle = find.byKey(const Key('files-toggle'));
+  await tester.ensureVisible(toggle);
+  await tester.pumpAndSettle();
+  await tester.tap(toggle);
+  await tester.pumpAndSettle();
+}
+
 RecordingFolder _folder({
   required String name,
   required String created,
@@ -262,6 +270,9 @@ void main() {
 
     await tester.tap(find.text('morning'));
     await tester.pumpAndSettle();
+    expect(find.text('Files (3)'), findsOneWidget);
+    expect(find.text('main_camera.avi'), findsNothing);
+    await _openFiles(tester);
     expect(find.text('main_camera.avi'), findsOneWidget);
     expect(find.text('microphone.wav'), findsOneWidget);
     expect(find.text('machine_logs.jsonl'), findsOneWidget);
@@ -271,9 +282,11 @@ void main() {
     expect(find.byType(RecordingPlayer), findsOneWidget);
     expect(find.text('Rename Folder'), findsNothing);
     expect(find.byTooltip('Rename Folder'), findsOneWidget);
-    expect(find.text('Total Files: 3'), findsOneWidget);
+    expect(find.text('Created At:'), findsOneWidget);
+    expect(find.byType(PixelStat), findsNWidgets(8));
+    expect(find.text('Total Files:'), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('Total Files: 3')).dy,
+      tester.getTopLeft(find.text('Total Files:')).dy,
       lessThan(tester.getTopLeft(find.byType(RecordingPlayer)).dy),
     );
     expect(find.byTooltip('Play'), findsOneWidget);
@@ -281,6 +294,10 @@ void main() {
     expect(client.frames, 0);
     expect(find.byTooltip('Rename File'), findsNWidgets(3));
     expect(find.text('Export Files to Phone'), findsOneWidget);
+    expect(
+      tester.widget(find.byKey(const Key('export-files'))),
+      isA<FilledButton>(),
+    );
 
     final tile = tester.widget<PixelTile>(
       find.byKey(const Key('file-microphone.wav')),
@@ -346,6 +363,7 @@ void main() {
     expect(phone.shared, 3);
 
     client.downloaded.clear();
+    await _openFiles(tester);
     await tester.ensureVisible(find.byTooltip('Export File to Phone').first);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Export File to Phone').first);
@@ -459,15 +477,19 @@ void main() {
     final before = shown();
     final picture = tester.getRect(find.byKey(const Key('player-picture')));
     final bar = tester.getRect(find.byKey(const Key('scrub-bar')));
-    expect(bar.top, greaterThanOrEqualTo(picture.top));
-    expect(bar.bottom, lessThanOrEqualTo(picture.bottom + 1));
-    expect(find.byKey(const Key('scrub-overlay')), findsOneWidget);
+    expect(bar.top, greaterThanOrEqualTo(picture.bottom));
+    expect(bar.height, lessThanOrEqualTo(48));
+    expect(find.byKey(const Key('scrub-overlay')), findsNothing);
+    for (final key in ['play-pause', 'playback-time', 'mute']) {
+      final rect = tester.getRect(find.byKey(Key(key)));
+      expect((rect.center.dy - bar.center.dy).abs(), lessThan(2), reason: key);
+    }
     final drag = await tester.startGesture(
-      Offset(bar.left + 30, bar.center.dy),
+      Offset(bar.left + 10, bar.center.dy),
     );
-    await drag.moveBy(const Offset(40, 0));
+    await drag.moveBy(const Offset(30, 0));
     await tester.pump();
-    await drag.moveTo(Offset(bar.right - 40, bar.center.dy));
+    await drag.moveTo(Offset(bar.right - 12, bar.center.dy));
     await tester.pump();
     expect(identical(shown(), before), isFalse);
     await tester.ensureVisible(find.byKey(const Key('scrub-bar')));
@@ -521,6 +543,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('morning'));
     await tester.pumpAndSettle();
+
+    await _openFiles(tester);
 
     Future<void> open(String name) async {
       final tile = find.text(name);
@@ -655,12 +679,21 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('playback-frame-0')), findsOneWidget);
+    final frame = find.byKey(const Key('playback-frame'));
+    expect(frame, findsOneWidget);
+    final element = tester.element(frame);
+    final first = (tester.widget<Image>(frame).image as MemoryImage).bytes;
     expect(client.frames, 0);
     await tester.tap(find.byKey(const Key('play-pause')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.byKey(const Key('playback-frame-2')), findsOneWidget);
+    expect(identical(tester.element(frame), element), isTrue);
+    final later = (tester.widget<Image>(frame).image as MemoryImage).bytes;
+    expect(identical(later, first), isFalse);
+    expect(
+      tester.widget<Slider>(find.byKey(const Key('scrub-bar'))).value,
+      closeTo(0.2, 0.05),
+    );
     expect(client.frames, 0);
   });
 
@@ -716,7 +749,7 @@ class _FakeClient extends RecordingsClient {
   }
 
   @override
-  Future<void> start() async {
+  Future<void> start({String? defaultView}) async {
     started = true;
     recording = true;
   }

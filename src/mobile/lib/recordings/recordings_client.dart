@@ -20,8 +20,13 @@ class RecordingsClient {
     return RecordingList.fromJson(payload);
   }
 
-  Future<void> start() async {
-    await _json('POST', '/recordings/start');
+  /// Starts recording every view. [defaultView] picks the preview and playback.
+  Future<void> start({String? defaultView}) async {
+    await _json(
+      'POST',
+      '/recordings/start',
+      defaultView == null ? null : {'default_view': defaultView},
+    );
   }
 
   Future<void> stop() async {

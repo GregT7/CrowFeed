@@ -48,6 +48,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   RecordingSortOrder _sortOrder = RecordingSortOrder.descending;
   final _previews = <String, Uint8List>{};
   String? _combinedFile;
+  bool _showFiles = false;
   final _filePreviews = <String, Future<Uint8List>>{};
   final _pauses = ValueNotifier<int>(0);
   final _sources = <String>{...combineSources};
@@ -550,22 +551,8 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     return PixelTile(
       child: ListTile(
         contentPadding: const EdgeInsets.only(left: 8),
-        leading: SizedBox(
-          width: 56,
-          height: 56,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              const PixelIcon(Icons.folder, size: 40),
-              if (preview != null)
-                Image.memory(
-                  preview,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                ),
-            ],
-          ),
-        ),
+        horizontalTitleGap: 10,
+        leading: _FolderArt(preview: preview),
         title: Text(folder.name),
         subtitle: Text(
           _inProgress(folder)
@@ -587,6 +574,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
           _open = folder;
           _exportNote = null;
           _combinedFile = null;
+          _showFiles = false;
         }),
       ),
     );
@@ -603,7 +591,6 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _folderDetails(folder),
-          const SizedBox(height: 16),
           if (_inProgress(folder))
             const Padding(
               padding: EdgeInsets.only(bottom: 12),
@@ -620,9 +607,31 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
               file: _combinedFile,
               pauses: _pauses,
             ),
-          const SizedBox(height: 16),
-          for (final file in folder.files) _fileTile(folder, file),
-          const SizedBox(height: 16),
+          PixelTile(
+            child: ListTile(
+              key: const Key('files-toggle'),
+              leading: const PixelIcon(Icons.description),
+              title: Text('Files (${folder.files.length})'),
+              trailing: AnimatedRotation(
+                turns: _showFiles ? 0.5 : 0,
+                duration: const Duration(milliseconds: 200),
+                child: const PixelIcon(Icons.expand_more),
+              ),
+              onTap: () => setState(() => _showFiles = !_showFiles),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            alignment: Alignment.topCenter,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_showFiles)
+                  for (final file in folder.files) _fileTile(folder, file),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
           PixelPanel(
             title: 'Combine Into Video',
             child: Column(
@@ -654,8 +663,12 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
+          FilledButton.icon(
+            key: const Key('export-files'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Pixel.teal,
+              foregroundColor: Pixel.ink,
+            ),
             onPressed: ready ? () => _exportFiles(folder) : null,
             icon: const PixelIcon(Icons.phone_iphone),
             label: const Text('Export Files to Phone'),
@@ -668,17 +681,56 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
   Widget _folderDetails(RecordingFolder folder) {
     return PixelPanel(
       title: 'Recording',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      icon: Icons.movie,
+      child: PixelGrid(
         children: [
-          Text('Recorded: ${formatClockTimestamp(folder.created)}'),
-          Text('Last Updated: ${formatAgo(folder.updated)}'),
-          Text('Duration: ${formatDuration(folder.duration)}'),
-          Text('Total Files: ${folder.fileCount}'),
-          Text('Total Memory: ${formatBytes(folder.memory)}'),
-          Text('Total Rolls: ${folder.rolls}'),
-          Text('Food Dispensed: ${folder.foodDispensed}'),
-          Text('Total Wins: ${folder.wins}'),
+          PixelStat(
+            icon: Icons.calendar_month,
+            label: 'Created At:',
+            value: formatClockTimestamp(folder.created),
+          ),
+          PixelStat(
+            icon: Icons.history,
+            label: 'Last Updated:',
+            value: formatAgo(folder.updated),
+            color: Pixel.teal,
+          ),
+          PixelStat(
+            icon: Icons.timer,
+            label: 'Duration:',
+            value: formatDuration(folder.duration),
+            color: Pixel.blue,
+          ),
+          PixelStat(
+            icon: Icons.description,
+            label: 'Total Files:',
+            value: '${folder.fileCount}',
+            color: Pixel.purple,
+          ),
+          PixelStat(
+            icon: Icons.storage,
+            label: 'Total Memory:',
+            value: formatBytes(folder.memory),
+            color: Pixel.pink,
+          ),
+          PixelStat(
+            icon: Icons.casino,
+            label: 'Total Rolls:',
+            value: '${folder.rolls}',
+            color: Pixel.orange,
+          ),
+          PixelStat(
+            icon: Icons.restaurant,
+            label: 'Food Dispensed:',
+            value: '${folder.foodDispensed}',
+            color: Pixel.green,
+          ),
+          PixelStat(
+            icon: Icons.emoji_events,
+            label: 'Total Wins:',
+            value: '${folder.wins}',
+            color: Pixel.gold,
+          ),
         ],
       ),
     );
@@ -783,5 +835,59 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
       }
     });
     if (_auto.enabled) _saveAuto(true);
+  }
+}
+
+/// A large pixel folder holding a small framed preview.
+class _FolderArt extends StatelessWidget {
+  const _FolderArt({this.preview});
+
+  final Uint8List? preview;
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = preview;
+    return SizedBox(
+      width: 80,
+      height: 56,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // The folder glyph fills 14 of 16 columns and 10 of 16 rows.
+          const Positioned(
+            left: -5,
+            top: -17,
+            child: PixelIcon(Icons.folder, size: 90, color: Pixel.gold),
+          ),
+          const Positioned(
+            left: 1,
+            top: 51,
+            right: 1,
+            height: 5,
+            child: ColoredBox(color: Pixel.goldDark),
+          ),
+          if (bytes != null)
+            Positioned(
+              left: 16,
+              top: 13,
+              width: 48,
+              height: 34,
+              child: Container(
+                key: const Key('folder-preview'),
+                decoration: BoxDecoration(
+                  color: Pixel.field,
+                  border: Border.all(color: Pixel.ink, width: 2),
+                ),
+                child: Image.memory(
+                  bytes,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }

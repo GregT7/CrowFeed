@@ -829,7 +829,8 @@ def create_app(
     @app.route("/recordings/start", methods=["POST"])
     def recordings_start():
         try:
-            result = recorder.start()
+            view = _json_body().get("default_view")
+            result = recorder.start(view.strip() if isinstance(view, str) else "")
             latest = hub.latest_jpeg()
             if latest:
                 recorder.add_frame(latest, time.time())

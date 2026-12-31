@@ -50,6 +50,7 @@ void main() {
     await tester.tap(find.byTooltip('Record'));
     await tester.pumpAndSettle();
     expect(client.started, isTrue);
+    expect(client.view, 'display');
     expect(client.recording, isTrue);
     expect(find.byTooltip('Stop Recording'), findsOneWidget);
 
@@ -107,8 +108,11 @@ class _FakeClient extends RecordingsClient {
     );
   }
 
+  String? view;
+
   @override
-  Future<void> start() async {
+  Future<void> start({String? defaultView}) async {
+    view = defaultView;
     started = true;
     recording = true;
   }
