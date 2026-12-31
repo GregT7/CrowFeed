@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -15,7 +17,14 @@ sys.path.insert(0, str(ROOT / "src" / "machine"))
 
 from big_foods import mealworm_pixels  # noqa: E402
 from mocks.display import MockDisplay  # noqa: E402
-from slot_game.renderer import LINE_COLORS  # noqa: E402
+from main import CrowFeedApp  # noqa: E402
+from slot_game.renderer import (  # noqa: E402
+    COIN_GEM,
+    COIN_GOLD,
+    COIN_SHINE,
+    LINE_COLORS,
+    STRIP_BG,
+)
 
 STOCK = {"peanuts": 5, "blueberries": 5, "grapes": 5, "mealworms": 4}
 IDLE_GRID = [
@@ -71,8 +80,62 @@ def main() -> int:
         check("spin draws", bool(display.snapshot_hash()))
         display.show_win(WIN_GRID, WIN_LINES)
         check("win draws", bool(display.snapshot_hash()))
+
+        renderer = display.renderer
+        coin = renderer._make_coin(8, True)
+        drawn = {tuple(coin.get_at((x, y)))[:3] for x in range(16) for y in range(16)}
+        check("token colors", {COIN_GOLD, COIN_SHINE, COIN_GEM} <= drawn, str(drawn))
+
+        display.show_idle(IDLE_GRID, None, False)
+        check("no made-up stock", renderer.last_stock == {}, str(renderer.last_stock))
+
+        def strip():
+            return tuple(display.last_surface.get_at((2, display.height - 2)))[:3]
+
+        display.set_network("CrowFeed", "10.42.0.1")
+        check("strip on idle", strip() == STRIP_BG, str(strip()))
+        check("strip text", renderer.network_text() == "Wi-Fi: CrowFeed    IP: 10.42.0.1")
+        display.set_rolls(5, 10)
+        for name, show in (
+            ("tray", lambda: display.show_tray("peanuts")),
+            ("pay", lambda: display.show_pay("peanuts", 0.9)),
+            ("spin", lambda: display.show_spin(IDLE_GRID)),
+            ("win", lambda: display.show_win(WIN_GRID, WIN_LINES)),
+            ("popup", lambda: display.show_win_popup(WIN_GRID, WIN_LINES)),
+            ("lose", lambda: display.show_lose(IDLE_GRID)),
+            ("rolls", lambda: display.show_rolls(3)),
+            ("empty", lambda: display.show_out_of_food(True)),
+            ("end", lambda: display.show_end(1.0)),
+        ):
+            show()
+            check(f"strip on {name}", strip() == STRIP_BG, str(strip()))
     finally:
         display.close()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = {"log_path": str(Path(tmp) / "events.jsonl"), "button_action": "none",
+               "play_start": False, "play_count": False, "mute": True}
+        app = CrowFeedApp(cfg, mock=True, enable_flask=False, headless=True)
+        current = {"wifi": "Home", "ip": "192.168.1.5"}
+        app.read_network = lambda: dict(current)
+        app.network_interval_s = 0.05
+
+        def shows(expected) -> bool:
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                app.poll_inputs()
+                if app.hardware.display.renderer.network == expected:
+                    return True
+                time.sleep(0.02)
+            return False
+
+        try:
+            app.start()
+            check("main supplies network", shows(("Home", "192.168.1.5")))
+            current["ip"] = "192.168.1.9"
+            check("main refreshes network", shows(("Home", "192.168.1.9")))
+        finally:
+            app.close()
 
     pixels = mealworm_pixels(40, 5)
     colors = set(pixels.values())
@@ -84,6 +147,8 @@ def main() -> int:
 
     for i, pair in enumerate(LINE_COLORS):
         fill = pair[1]
+        check(f"win outline {i} bright", max(pair[0]) >= 220, str(pair[0]))
+        check(f"win fill {i} carries white", _luma(fill) < 110, str(fill))
         check(
             f"win fill {i} darker",
             _luma(fill) < _luma(OLD_FILLS[i]),

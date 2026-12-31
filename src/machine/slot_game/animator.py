@@ -87,6 +87,7 @@ class SpinAnimator:
             if self._stop.is_set() or self.display._closed:
                 return
             self.display.renderer.render_spin(frame)
+            self.display.renderer.draw_network()
             self.display._present()
 
     def _run(self) -> None:

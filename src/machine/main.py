@@ -22,6 +22,7 @@ from config import (
 )
 from hardware import create_hardware, wants_mocks
 from live_view.server import create_app, shutdown_app
+from network.status import network_status
 from slot_game.log import EventLog
 from slot_game.round import RoundController
 from slot_game.slot import FOODS, force_grid
@@ -215,6 +216,9 @@ class CrowFeedApp:
         self.resume_from = Path(resume_from) if resume_from is not None else None
         self.restart_requested = False
         self.restart_delay_s = 0.25
+        self.read_network = network_status
+        self.network_interval_s = 15.0
+        self._network: Optional[dict] = None
 
     def start(self) -> None:
         if self._started:
@@ -243,6 +247,7 @@ class CrowFeedApp:
             log=self.log,
         )
         self.controller.on_wait = self._poll_keys
+        threading.Thread(target=self._watch_network, name="crowfeed-network", daemon=True).start()
         if self.force_grid_value is not None:
             self.controller.force_next_grid(self.force_grid_value)
         resumed = False
@@ -406,7 +411,20 @@ class CrowFeedApp:
                 self.controller.force_next_grid(self.force_grid_value)
             self.controller.tick()
 
+    def _watch_network(self) -> None:
+        """Read the network off the game loop, since the lookup can be slow."""
+        while not self._stop.is_set():
+            try:
+                self._network = self.read_network()
+            except Exception as exc:
+                print(f"Could not read network status: {exc}", flush=True)
+            self._stop.wait(self.network_interval_s)
+
     def _poll_keys(self) -> None:
+        network, self._network = self._network, None
+        show = getattr(self.hardware.display, "set_network", None)
+        if network is not None and show is not None:
+            show(network.get("wifi", ""), network.get("ip", ""))
         if self.hardware.keys is not None and self.hardware.keys.poll():
             self.request_stop()
 

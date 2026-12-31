@@ -91,7 +91,19 @@ class SlotWindow:
         self._spin.stop()
         with self._draw_lock:
             render(*args)
+            self.renderer.draw_network()
             self._present()
+
+    def set_network(self, wifi: str, ip: str) -> None:
+        """Show this Wi-Fi name and IP address along the bottom of every screen."""
+        network = (str(wifi or ""), str(ip or ""))
+        with self._draw_lock:
+            if self._closed or network == self.renderer.network:
+                return
+            self.renderer.network = network
+            if self.renderer.last_state is not None:
+                self.renderer.draw_network()
+                self._present()
 
     def show_idle(self, grid, stock, stopped) -> None:
         self._show(self.renderer.render_idle, grid, stock, stopped)

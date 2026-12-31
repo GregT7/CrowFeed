@@ -45,15 +45,31 @@ REEL_BG = (18, 14, 14)
 INK = (36, 22, 12)
 GLASS = (255, 255, 255)
 
+# Roll tokens: vivid gold around a teal gem, with a white shine.
+COIN_EDGE = (92, 48, 0)
+COIN_SHADE = (214, 128, 0)
+COIN_GOLD = (255, 196, 0)
+COIN_LIGHT = (255, 236, 96)
+COIN_SHINE = (255, 255, 255)
+COIN_GEM = (0, 196, 210)
+COIN_GEM_DARK = (0, 104, 150)
+COIN_GEM_LIGHT = (140, 250, 255)
+
 # One (rectangle, lit cell) color pair per winning line, first line first.
+# Outlines are bright; fills stay dark enough for the white food outlines.
 LINE_COLORS = (
-    ((120, 86, 12), (92, 68, 22)),  # gold
-    ((0, 52, 96), (18, 48, 78)),  # blue
-    ((140, 28, 78), (78, 22, 48)),  # pink
-    ((18, 96, 40), (16, 62, 30)),  # green
-    ((140, 68, 0), (86, 42, 8)),  # orange
-    ((78, 36, 140), (48, 28, 82)),  # purple
+    ((255, 204, 0), (122, 84, 0)),  # gold
+    ((0, 160, 255), (0, 66, 140)),  # blue
+    ((255, 50, 150), (136, 14, 78)),  # pink
+    ((30, 230, 80), (0, 100, 40)),  # green
+    ((255, 128, 0), (138, 58, 0)),  # orange
+    ((170, 90, 255), (80, 30, 150)),  # purple
 )
+
+STRIP_H = 24
+STRIP_BG = (14, 22, 56)
+STRIP_EDGE = (79, 107, 196)
+STRIP_TEXT = (220, 230, 255)
 
 # Reels are drawn as the front of a drum. The radius is in cell heights, picked
 # so rows sit on their normal centers at rest and neighbors stay out of sight.
@@ -84,15 +100,16 @@ def as_grid(grid) -> list[list[str]]:
 
 
 def _as_stock(stock) -> dict[str, int]:
+    """Counts per food, or nothing when the stock is unknown."""
     if stock is None:
-        return {food: 5 for food in FOODS}
+        return {}
     if hasattr(stock, "remaining") and callable(stock.remaining):
         stock = stock.remaining()
     if isinstance(stock, dict):
         return {food: int(stock.get(food, 0)) for food in FOODS}
     if isinstance(stock, (list, tuple)) and len(stock) == 4:
         return {food: int(stock[i]) for i, food in enumerate(FOODS)}
-    return {food: 5 for food in FOODS}
+    return {}
 
 
 def _normalize_win_line(line: Any) -> dict:
@@ -198,7 +215,10 @@ class SlotRenderer:
         self.last_winning_lines: list[dict] = []
         self.last_win_rects: list[tuple[int, int, int, int]] = []
         self.last_popup_rects: list[tuple[int, int, int, int]] = []
-        self.last_stock = {food: 5 for food in FOODS}
+        self.last_stock: dict[str, int] = {}
+        self.network = None  # (wifi, ip), or None to leave the strip off
+        self._strip = None
+        self._strip_key = None
         self.last_stopped = False
         self.last_emphasize = False
         self.rolls = None  # (left, total), or None to leave the counter off
@@ -214,7 +234,7 @@ class SlotRenderer:
 
     def _layout(self) -> None:
         self.header_h = 78
-        self.footer_h = 86
+        self.footer_h = 94
         usable_h = self.height - self.header_h - self.footer_h - 16
         usable_w = self.width - 120
         gap = 18
@@ -262,7 +282,7 @@ class SlotRenderer:
         self._drum_shade = self._make_drum_shade()
         self._icons = {
             food: pygame.transform.scale(
-                pygame.image.load(str(small_food_path(food))).convert_alpha(), (66, 66)
+                pygame.image.load(str(small_food_path(food))).convert_alpha(), (58, 58)
             )
             for food in FOODS
         }
@@ -344,28 +364,38 @@ class SlotRenderer:
 
     def _make_coin(self, radius: int, lit: bool):
         pygame = self.pygame
-        cells = 12
+        cells = 16
         coin = pygame.Surface((cells, cells), pygame.SRCALPHA)
         for cy in range(cells):
             for cx in range(cells):
-                dx, dy = cx - 5.5, cy - 5.5
+                dx, dy = cx - 7.5, cy - 7.5
                 d = math.hypot(dx, dy)
-                if d > 6:
+                if d > 8:
                     continue
+                gem = abs(dx) + abs(dy)
                 if lit:
-                    color = INK if d > 5 else GOLD if d > 3.4 else GOLD_LT
-                    if 3.4 < d <= 5 and dx + dy > 3:
-                        color = (196, 140, 32)
-                    if (cx, cy) in ((3, 3), (4, 3), (3, 4)):
-                        color = CREAM
+                    if d > 7:
+                        color = COIN_EDGE
+                    elif gem <= 4:
+                        color = COIN_GEM_LIGHT if dx + dy <= -2 else COIN_GEM_DARK if dx + dy >= 2 else COIN_GEM
+                    elif gem <= 5:
+                        color = COIN_SHADE if dx + dy < 0 else COIN_LIGHT
+                    elif d > 4.6 and -8.5 <= dx + dy <= -6.5 and abs(dx - dy) < 5:
+                        color = COIN_SHINE
+                    elif dx + dy < -4:
+                        color = COIN_LIGHT
+                    elif dx + dy > 4:
+                        color = COIN_SHADE
+                    else:
+                        color = COIN_GOLD
                 else:
-                    color = WOOD if d > 4.8 else INK
+                    color = WOOD if d > 6.6 else INK
                 coin.set_at((cx, cy), color)
         side = max(cells, radius * 2)
         return pygame.transform.scale(coin, (side, side))
 
     def _draw_header_rolls(self, left: int, total: int) -> None:
-        label = self._pixel_text(f"ROLLS {left}", 40, GOLD_LT, scale=2)
+        label = self._pixel_text(f"ROLLS {left}", 40, COIN_GOLD, scale=2)
         self.surface.blit(label, (28, 34))
         if total > MAX_ROLL_COINS:
             return
@@ -380,16 +410,39 @@ class SlotRenderer:
         pygame.draw.rect(self.surface, WOOD_DARK, (0, top, self.width, self.footer_h))
         pygame.draw.rect(self.surface, accent, (0, top, self.width, 6))
         slot_w = self.width // 4
+        middle = top + 6 + (self.footer_h - 6 - STRIP_H) // 2
         for i, food in enumerate(FOODS):
+            if food not in stock:
+                continue
             icon = self._icons[food]
             x = i * slot_w + 28
-            self.surface.blit(icon, (x, top + 13))
-            count = stock.get(food, 0)
+            self.surface.blit(icon, (x, middle - icon.get_height() // 2))
+            count = stock[food]
             text = self._pixel_text(f"{count}", 54, CREAM if count else EMPTY_ACCENT, scale=3)
-            self.surface.blit(text, (x + 76, top + 46 - text.get_height() // 2))
+            self.surface.blit(text, (x + 68, middle - text.get_height() // 2))
         if message:
             hint = self._pixel_text(message, 28, accent, scale=2)
             self.surface.blit(hint, ((self.width - hint.get_width()) // 2, top - hint.get_height() - 6))
+
+    def network_text(self) -> str:
+        wifi, ip = self.network or ("", "")
+        if not wifi and not ip:
+            return "No network"
+        return f"Wi-Fi: {wifi or 'None'}    IP: {ip or 'None'}"
+
+    def draw_network(self) -> None:
+        """Lay the Wi-Fi and IP strip over the bottom of the finished frame."""
+        if self.network is None:
+            return
+        if self._strip_key != self.network:
+            strip = self.pygame.Surface((self.width, STRIP_H))
+            strip.fill(STRIP_BG)
+            strip.fill(STRIP_EDGE, (0, 0, self.width, 2))
+            font = self.pygame.font.Font(None, 24)
+            label = font.render(self.network_text().replace("\0", ""), True, STRIP_TEXT)
+            strip.blit(label, label.get_rect(center=(self.width // 2, STRIP_H // 2 + 1)))
+            self._strip, self._strip_key = strip, self.network
+        self.surface.blit(self._strip, (0, self.height - STRIP_H))
 
     def _reel_window(self, col: int):
         pygame = self.pygame
@@ -536,7 +589,7 @@ class SlotRenderer:
             left = (self.width - in_row * side - (in_row - 1) * gap) // 2
             square = pygame.Rect(left + col * (side + gap), top + row * (side + gap), side, side)
             self.last_popup_rects.append(tuple(square))
-            pygame.draw.rect(self.surface, REEL_BG, square)
+            pygame.draw.rect(self.surface, LINE_COLORS[i % len(LINE_COLORS)][1], square)
             pygame.draw.rect(self.surface, LINE_COLORS[i % len(LINE_COLORS)][0], square, width=14)
             image = pygame.transform.scale(self._art[line["food"]], (icon, icon))
             self.surface.blit(image, image.get_rect(center=square.center))
@@ -642,7 +695,7 @@ class SlotRenderer:
         self.last_win_rects = []
         self.surface.blit(self._backboard, (0, 0))
         if total > MAX_ROLL_COINS:
-            label = self._pixel_text(str(counted), 400, GOLD_LT, scale=8)
+            label = self._pixel_text(str(counted), 400, COIN_GOLD, scale=8)
             self.surface.blit(label, label.get_rect(center=(self.width // 2, self.height // 2)))
             return
         per_row = 5 if total <= 10 else 10
@@ -654,7 +707,7 @@ class SlotRenderer:
             in_row = min(per_row, total - row * per_row)
             x = self.width / 2 + (col - (in_row - 1) / 2) * step
             self._draw_coin(x, top + row * step, step * 2 // 5, i < counted)
-        label = self._pixel_text(str(counted), 150, GOLD_LT, scale=5)
+        label = self._pixel_text(str(counted), 150, COIN_GOLD, scale=5)
         self.surface.blit(label, label.get_rect(center=(self.width // 2, 505)))
 
     def _make_boards(self, panels: int):
