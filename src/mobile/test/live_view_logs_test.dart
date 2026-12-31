@@ -58,6 +58,7 @@ void main() {
 
     logs.push();
     await tester.pump();
+    await tester.pump();
     expect(find.text(formatTimestamp(_time)), findsOneWidget);
     expect(find.byIcon(Icons.videocam), findsOneWidget);
 

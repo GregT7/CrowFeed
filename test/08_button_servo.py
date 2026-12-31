@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "src" / "machine"))
 from hardware import create_hardware  # noqa: E402
 from mocks.button_servo import MockButton, MockServo  # noqa: E402
 from pi.button_servo import PiButton, PiServo, PiServoBank, servo_gpio_map  # noqa: E402
-from config import load_config  # noqa: E402
+from config import default_config  # noqa: E402
 
 
 def main() -> int:
@@ -49,7 +49,7 @@ def main() -> int:
     check("failed dispense not recorded", servo.dispenses == ["peanuts", "grapes"])
     check("fail_next clears", servo.dispense("blueberries") is True)
 
-    cfg = load_config()
+    cfg = default_config()
     devices = create_hardware(cfg, mock=True)
     check("mock button type", isinstance(devices.button, MockButton))
     check("mock servo type", isinstance(devices.servo, MockServo))

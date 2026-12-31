@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import socket
 import sys
 import tempfile
@@ -104,10 +103,9 @@ def main() -> int:
     check("remaining survives restart", refilled.stock.remaining()["grapes"] == 6)
 
     with tempfile.TemporaryDirectory() as tmp:
-        config_path = Path(tmp) / "config.json"
-        shutil.copy(ROOT / "config.json", config_path)
+        db_path = Path(tmp) / "crowfeed.sqlite"
         port = free_port()
-        cfg = load_config(config_path)
+        cfg = load_config(db_path)
         cfg.update(
             {
                 "spin_ms": 0,
@@ -120,7 +118,7 @@ def main() -> int:
                 "mute": True,
             }
         )
-        save_config(cfg, config_path)
+        save_config(cfg, db_path)
         state_path = machine.resume_path(cfg)
         check("state file beside db", state_path.parent == Path(tmp), str(state_path))
 
@@ -210,7 +208,7 @@ def main() -> int:
         driver.start()
         try:
             code = machine.main(
-                ["--mock", "--headless", "--config", str(config_path), "--force-grid", json.dumps(WIN_GRID)]
+                ["--mock", "--headless", "--db", str(db_path), "--force-grid", json.dumps(WIN_GRID)]
             )
         finally:
             machine.CrowFeedApp = original

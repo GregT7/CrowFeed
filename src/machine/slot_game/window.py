@@ -23,6 +23,8 @@ class SlotWindow:
         self._screen = None
         self._closed = False
         self._draw_lock = threading.Lock()
+        self._ui_thread = threading.current_thread()
+        self._present_pending = False
         if not pygame.get_init():
             pygame.init()
         if not pygame.display.get_init():
@@ -37,6 +39,23 @@ class SlotWindow:
     def _present(self) -> None:
         """Copy the finished frame to the screen."""
         raise NotImplementedError
+
+    def _can_present(self) -> bool:
+        """pygame.display.flip() only works on the thread that opened the window."""
+        if threading.current_thread() is self._ui_thread:
+            self._present_pending = False
+            return True
+        self._present_pending = True
+        return False
+
+    def flush_present(self) -> None:
+        """Show a frame that a background thread, such as Flask, could not flip."""
+        if self._closed or not self._present_pending:
+            return
+        with self._draw_lock:
+            if self._closed or not self._present_pending:
+                return
+            self._present()
 
     @property
     def last_state(self):
@@ -116,6 +135,10 @@ class SlotWindow:
 
     def show_spin(self, frame_state) -> None:
         self._spin.start(frame_state)
+
+    def tick_spin(self) -> None:
+        """Advance the reel animation. Call this from the main thread."""
+        self._spin.tick()
 
     def show_win(self, grid, winning_lines) -> None:
         self._show(self.renderer.render_win, grid, winning_lines)

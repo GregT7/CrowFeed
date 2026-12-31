@@ -9,7 +9,7 @@ This repository contains the machine Python service and the phone app. Hardware 
 ```
 src/machine/         the machine's Python program
   main.py            starts everything and runs the game loop
-  config.py          reads config.json
+  config.py          reads and saves settings in the SQLite database
   assets.py          names and paths of the art and sounds
   hardware.py        picks the real Pi devices or the mocks
   generate_assets.py makes the files in assets/
@@ -31,7 +31,7 @@ The slot game and the live view do not use each other. `test/00_structure.py` ch
 
 - 3x3 slot, vertical column spin, idle columns stay still
 - Wins are three matching foods in a row or a column; diagonals never win
-- Editable `win_rate` (0-100) and `total_reward_cutoff` in `config.json`
+- Editable `win_rate` (0-100) and `total_reward_cutoff` saved in `data/crowfeed.sqlite`
 - Each food starts with 10 servings, enough that a session ends when its rolls run out; a food that does run out leaves the reels
 - As safety limits, rounds also stop at the cutoff or when fewer than two foods are left; a multi-line win always pays in full, even past the cutoff
 - Each session has `roll_limit` rolls, shown as coins in the header and counted out before every roll
@@ -74,7 +74,14 @@ python src/machine/main.py --mock --headless --no-flask
 
 ## Config
 
-Edit `config.json`:
+Settings live in the `settings` table of `data/crowfeed.sqlite`. A new database starts with the defaults in `src/machine/config.py`, and an old `config.json` left in the repo root is imported once. Change settings in the phone app or from the command line:
+
+```powershell
+python src/machine/config.py
+python src/machine/config.py win_rate=60 servo_gpio.peanuts=12
+```
+
+`--db PATH` picks another database for `main.py` and `config.py`.
 
 - `win_rate` default `75`
 - `total_reward_cutoff` default `40`: the full stock, so it does not end a session early

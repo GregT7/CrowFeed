@@ -1,4 +1,4 @@
-"""SQLite file for session events and periodic machine stats."""
+"""SQLite file for settings, session events and periodic machine stats."""
 
 from __future__ import annotations
 
@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS stats (
     free_memory_bytes INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_stats_timestamp ON stats(timestamp);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 DEFAULT_LIMIT = 100
@@ -143,6 +147,23 @@ class Store:
                 self._conn.close()
             except sqlite3.Error:
                 pass
+
+    def read_settings(self) -> dict:
+        """Every saved setting. Values are stored as JSON."""
+        with self._lock:
+            rows = self._conn.execute("SELECT key, value FROM settings ORDER BY rowid").fetchall()
+        # Text typed straight into the table without JSON quotes is kept as is.
+        return {row["key"]: _loads(row["value"], row["value"]) for row in rows}
+
+    def write_settings(self, settings: dict) -> None:
+        """Save these settings together, leaving any others alone."""
+        rows = [(str(key), _dumps(value)) for key, value in settings.items()]
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                rows,
+            )
 
     def insert_event(self, event: dict) -> None:
         extras = event.get("extras")

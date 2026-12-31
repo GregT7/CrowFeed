@@ -213,8 +213,16 @@ class PixelFill extends Decoration {
   });
 
   /// A fill tinted toward [color] that still carries light text.
-  static Color tint(Color color, [double amount = 0.35]) =>
-      Color.lerp(Pixel.panel, color, amount)!;
+  ///
+  /// Gold and orange turn brown when mixed with blue, so they use a
+  /// brighter blue fill and keep their own color for the frame.
+  static Color tint(Color color, [double amount = 0.35]) {
+    final hue = HSVColor.fromColor(color).hue;
+    if (hue >= 15 && hue <= 70) {
+      return Color.lerp(Pixel.panel, const Color(0xFF5A6CF0), amount * 1.3)!;
+    }
+    return Color.lerp(Pixel.panel, color, amount)!;
+  }
 
   final Color fill;
   final Color frame;

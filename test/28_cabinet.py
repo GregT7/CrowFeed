@@ -1,4 +1,4 @@
-"""CRFD-65: darker cabinet, cooler mealworm, darker win fills."""
+"""Wooden pixel-art cabinet, cooler mealworm, darker win fills."""
 
 from __future__ import annotations
 
@@ -15,9 +15,12 @@ os.environ.setdefault("CROWFEED_HEADLESS", "1")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 
+import pygame  # noqa: E402
+
 from big_foods import mealworm_pixels  # noqa: E402
 from mocks.display import MockDisplay  # noqa: E402
 from main import CrowFeedApp  # noqa: E402
+from slot_game import cabinet  # noqa: E402
 from slot_game.renderer import (  # noqa: E402
     COIN_GEM,
     COIN_GOLD,
@@ -81,10 +84,36 @@ def main() -> int:
         display.show_win(WIN_GRID, WIN_LINES)
         check("win draws", bool(display.snapshot_hash()))
 
+        display.set_rolls(8, 9)
+        display.show_idle(IDLE_GRID, STOCK, False)
+        r = display.renderer
+        surface = display.last_surface
+        x, y, w, h = display.cell_rects[1][0]
+        check("cabinet is dark wood", tuple(surface.get_at((3, y + h // 2)))[:3] in cabinet.WOOD)
+        check("reels are dark", max(surface.get_at((x + w // 6, y + h // 2))[:3]) < 50)
+        post = tuple(surface.get_at((x + w + r.gap // 2, y + 6)))[:3]
+        check("wooden post between reels", post in cabinet.WOOD[3:], str(post))
+        idle = display.snapshot_hash()
+        display.set_rolls(8, 10)
+        display.show_idle(IDLE_GRID, STOCK, False)
+        check("used rolls show as empty coins", display.snapshot_hash() != idle)
+
+        # Food rolling around the drum flattens steadily and stays on the curve.
+        heights = []
+        for step in range(0, 26):
+            r.surface.fill((0, 0, 0))
+            r._draw_drum_food(0, "blueberries", 1 + step / 10)
+            lit = pygame.mask.from_threshold(r.surface, (0, 0, 0), (1, 1, 1, 255))
+            lit.invert()
+            boxes = lit.get_bounding_rects()
+            heights.append(boxes[0].unionall(boxes[1:]).h if boxes else 0)
+        check("food flattens as the drum turns", all(b <= a + 1 for a, b in zip(heights, heights[1:])), str(heights))
+        check("outer rows are foreshortened", heights[10] < heights[0], str(heights))
+
         renderer = display.renderer
-        coin = renderer._make_coin(8, True)
-        drawn = {tuple(coin.get_at((x, y)))[:3] for x in range(16) for y in range(16)}
-        check("token colors", {COIN_GOLD, COIN_SHINE, COIN_GEM} <= drawn, str(drawn))
+        for big in (False, True):
+            drawn = {tuple(int(c) for c in px[:3]) for row in cabinet.coin(True, big=big) for px in row}
+            check("token colors", {COIN_GOLD, COIN_SHINE, COIN_GEM} <= drawn, str(drawn))
 
         display.show_idle(IDLE_GRID, None, False)
         check("no made-up stock", renderer.last_stock == {}, str(renderer.last_stock))

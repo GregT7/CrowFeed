@@ -95,7 +95,7 @@ Reboot after changing the overlay. Then list ALSA cards:
 aplay -l
 ```
 
-The I2S card is often `hw:1,0` or `plughw:1,0`. If the index differs, set `audio_device` in `config.json`. The Pi audio code defaults to `plughw:1,0`.
+The I2S card is often `hw:1,0` or `plughw:1,0`. If the index differs, run `python3 src/machine/config.py audio_device=plughw:2,0` with the right card. The Pi audio code defaults to `plughw:1,0`.
 
 ## 6. USB microphone
 
@@ -110,7 +110,7 @@ The mic path must stay off GPIO 18/19/21.
 
 ## 7. GPIO
 
-- Arcade button switch: GPIO 17 to GND, internal pull-up (`button_gpio` in `config.json`)
+- Arcade button switch: GPIO 17 to GND, internal pull-up (the `button_gpio` setting)
 - Four hopper-gate servo PWM pins in `servo_gpio`: peanuts 12, blueberries 13, grapes 16, mealworms 20. Keep I2S pins 18/19/21 free
 - Button LED power comes from the separate 5V rail, not the Pi 5V pins
 - All four servo 5V leads come from that separate 18W rail, with common ground. Never Pi 5V
@@ -119,7 +119,14 @@ The mic path must stay off GPIO 18/19/21.
 
 ## 8. Config
 
-Edit `config.json` without rewriting the app:
+Settings live in the `settings` table of `data/crowfeed.sqlite`. If you are updating an older install, keep a copy of its `config.json` and put it back in the repo root before the first start, so its settings are imported.
+
+Show or change settings without rewriting the app, then restart the service:
+
+```bash
+python3 src/machine/config.py
+python3 src/machine/config.py win_rate=60 servo_gpio.peanuts=12
+```
 
 - `win_rate` (0-100)
 - `total_reward_cutoff`

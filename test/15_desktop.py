@@ -65,7 +65,23 @@ def main() -> int:
     display = PiDisplay({"display_width": 640, "display_height": 400})
     try:
         check("a standalone display handles its own events", display.handles_events)
-        keys = PiKeys(display)
+        class FakeButton:
+            def __init__(self) -> None:
+                self.presses = 0
+
+            def queue_press(self) -> None:
+                self.presses += 1
+
+        class FakeAudio:
+            def __init__(self) -> None:
+                self.muted = False
+
+            def set_muted(self, muted: bool) -> None:
+                self.muted = bool(muted)
+
+        button = FakeButton()
+        audio = FakeAudio()
+        keys = PiKeys(display, button, audio)
         check("the key handler takes over events", not display.handles_events)
         display.show_idle(GRID, STOCK, False)
         pygame.event.clear()
@@ -76,14 +92,20 @@ def main() -> int:
             with mock.patch.object(pygame.display, "iconify", return_value=True) as iconify, mock.patch.object(
                 display, "redraw", wraps=display.redraw
             ) as redraw:
-                check("the Pi game does not quit from the keyboard", keys.poll() is False)
+                keys.poll()
                 return iconify.call_count, redraw.call_count
 
         key = lambda code, mod=0: pygame.event.Event(pygame.KEYDOWN, key=code, mod=mod)  # noqa: E731
         check("F11 minimizes", send(key(pygame.K_F11)) == (1, 0))
         check("Ctrl+Alt+M minimizes", send(key(pygame.K_m, pygame.KMOD_LCTRL | pygame.KMOD_LALT)) == (1, 0))
-        check("M alone does nothing", send(key(pygame.K_m)) == (0, 0))
-        check("closing the window is ignored", send(pygame.event.Event(pygame.QUIT)) == (0, 0))
+        send(key(pygame.K_m))
+        check("M mutes", audio.muted)
+        send(key(pygame.K_SPACE))
+        check("SPACE queues a spin", button.presses == 1, str(button.presses))
+        pygame.event.post(key(pygame.K_ESCAPE))
+        check("ESC quits", keys.poll() is True)
+        pygame.event.post(pygame.event.Event(pygame.QUIT))
+        check("closing the window quits", keys.poll() is True)
 
         restored = pygame.event.Event(getattr(pygame, "WINDOWRESTORED", pygame.VIDEOEXPOSE))
         with mock.patch.object(pygame.display, "flip", wraps=pygame.display.flip) as flip:

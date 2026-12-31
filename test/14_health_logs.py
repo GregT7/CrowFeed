@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "machine"))
 sys.path.insert(0, str(ROOT / "test"))
 
-from config import load_config  # noqa: E402
+from config import default_config  # noqa: E402
 from live_view.logs import event_matches_part, query_events, write_health_events  # noqa: E402
 from live_view.parts import PARTS  # noqa: E402
 from main import CrowFeedApp  # noqa: E402
@@ -114,7 +114,7 @@ def main() -> int:
         )
 
         port = free_port()
-        cfg = load_config()
+        cfg = default_config()
         cfg.update(
             {
                 "backend": "mock",

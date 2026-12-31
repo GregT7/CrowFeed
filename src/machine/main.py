@@ -12,13 +12,12 @@ from pathlib import Path
 from typing import Optional
 
 from config import (
-    DEFAULT_CONFIG_PATH,
+    DEFAULT_DB_PATH,
     REPO_ROOT,
     load_config,
     match_mode,
     normalize_settings,
     operator_settings,
-    save_config,
 )
 from hardware import create_hardware, wants_mocks
 from live_view.server import create_app, shutdown_app
@@ -85,9 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override config roll_limit for this run.",
     )
     parser.add_argument(
-        "--config",
-        default=str(DEFAULT_CONFIG_PATH),
-        help="Path to config.json.",
+        "--db",
+        default=None,
+        help=f"SQLite database for settings and logs. Default: {DEFAULT_DB_PATH}",
     )
     parser.add_argument(
         "--headless",
@@ -141,7 +140,7 @@ def _db_path(config: dict, log_path: Path) -> Path:
     if raw:
         path = Path(str(raw))
         return path if path.is_absolute() else REPO_ROOT / path
-    return REPO_ROOT / "data" / "crowfeed.sqlite"
+    return DEFAULT_DB_PATH
 
 
 def resume_path(config: dict) -> Path:
@@ -192,11 +191,9 @@ class CrowFeedApp:
         force_grid_value=None,
         enable_flask: bool = True,
         headless: Optional[bool] = None,
-        config_path=None,
         resume_from=None,
     ):
         self.config = dict(config)
-        self.config_path = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
         self.mock = bool(mock)
         self.force_grid_value = force_grid_value
         self.enable_flask = bool(enable_flask)
@@ -392,9 +389,7 @@ class CrowFeedApp:
             if self.controller is None:
                 raise RuntimeError("machine is not running")
             applied = {**settings, **self.controller.apply_settings(settings)}
-            stored = load_config(self.config_path)
-            stored.update(applied)
-            save_config(stored, self.config_path)
+            self.store.write_settings(applied)
             self.config.update(applied)
             if self.log is not None:
                 snapshot = self._settings_snapshot()
@@ -427,6 +422,9 @@ class CrowFeedApp:
             show(network.get("wifi", ""), network.get("ip", ""))
         if self.hardware.keys is not None and self.hardware.keys.poll():
             self.request_stop()
+        flush = getattr(self.hardware.display, "flush_present", None)
+        if callable(flush):
+            flush()
 
     def run_forever(self) -> None:
         self.start()
@@ -523,15 +521,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     forced = parse_force_grid(args.force_grid) if args.force_grid else None
 
+    db_path = Path(args.db).resolve() if args.db else DEFAULT_DB_PATH
+
     def build(resume_from=None) -> CrowFeedApp:
-        config = apply_cli_overrides(load_config(args.config), args)
+        config = apply_cli_overrides(load_config(db_path if args.db else None), args)
+        # Settings and logs always share the database the settings came from.
+        config["db_path"] = str(db_path)
         return CrowFeedApp(
             config,
             mock=wants_mocks(config),
             force_grid_value=forced,
             enable_flask=not args.no_flask,
             headless=True if args.headless else None,
-            config_path=args.config,
             resume_from=resume_from,
         )
 

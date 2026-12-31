@@ -7,7 +7,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 ## Order
 
 0. `python test/00_structure.py` — slot rules, live view, Pi devices and mocks stay separate
-1. `python test/01_config.py` — load and edit `win_rate` and `total_reward_cutoff`
+1. `python test/01_config.py` — load and edit `win_rate` and `total_reward_cutoff` in SQLite
 2. `python test/02_slot_engine.py` — row/column wins, diagonal lose, multi-line, win_rate 0/100
 3. `python test/03_stock.py` — servings per food, empty foods dropped, stop when no foods remain, cutoff stop
 4. `python test/04_round.py` — idle lock, busy press, stopped press, win/lose rounds
@@ -18,7 +18,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 9. `python test/09_flask.py` — live-view page, video stream, audio stream, camera list, and a live server bind that does not wait on reverse DNS
 10. `python test/10_full_mock_session.py` — end-to-end mock session: win, lose, busy lock, stop
 11. `python test/11_pi_smoke.py` — Pi hardware smoke; prints skip and exits 0 off-Pi. Opens every device together. Does not move the servo or wait for a button press.
-12. `python test/12_pi_parts.py` — interactive Pi part checker; one device at a time, including servo motion and a wait for a button press. Prints skip and exits 0 off-Pi. Use `--part display|speaker|button|camera|mic|servo` to retest one part. On this PC: `python test/12_pi_parts.py --mock --yes`.
+12. `python test/12_pi_parts.py` — interactive Pi part checker; one device at a time, including servo motion and a wait for a button press. The mic check records a clip and plays it back. Prints skip and exits 0 off-Pi. Use `--part display|speaker|button|camera|mic|servo` to retest one part. On this PC: `python test/12_pi_parts.py --mock --yes`.
 13. `python test/13_recordings.py` — record start/stop, folder list, rename, fetch, preview, and playback
 14. `python test/13_sqlite_logs.py` — SQLite events, JSONL still written, `/logs` filters and stats
 15. `python test/13_health.py` — `GET /health` stays the live-view probe; `GET /health/parts` reports display, speaker, button, camera, mic, servo, and Pi.
@@ -39,7 +39,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 30. `python test/25_feed_lock.py` — Feed Now stays locked during a drop
 31. `python test/26_live_session.py` — `/session` reports session number, time, and Feed Now totals
 32. `python test/27_delete_recording.py` — `POST /recordings/delete` removes a finished folder
-33. `python test/28_cabinet.py` — darker cabinet, cooler mealworm, darker win fills
+33. `python test/28_cabinet.py` — wooden pixel-art cabinet, cooler mealworm, darker win fills
 
 ## Full mock suite
 

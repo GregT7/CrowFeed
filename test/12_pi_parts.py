@@ -11,7 +11,9 @@ This is developer bring-up, not an MVP test in spec/test.md.
 from __future__ import annotations
 
 import argparse
+import shutil
 import struct
+import subprocess
 import sys
 import time
 import wave
@@ -22,6 +24,7 @@ MACHINE = ROOT / "src" / "machine"
 TEST_DIR = ROOT / "test"
 LOG_DIR = ROOT / "logs"
 CAMERA_JPEG = LOG_DIR / "part_check_camera.jpg"
+MIC_WAV = LOG_DIR / "part_check_mic.wav"
 
 sys.path.insert(0, str(MACHINE))
 
@@ -102,9 +105,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="How long to wait for the arcade-button press. Default: 30.",
     )
     parser.add_argument(
-        "--config",
+        "--db",
         default=None,
-        help="Path to config.json. Default: the repo-root config.",
+        help="SQLite database holding the settings. Default: data/crowfeed.sqlite.",
     )
     return parser.parse_args(argv)
 
@@ -227,6 +230,34 @@ def capture_mic(mic, seconds: float) -> tuple[bytes, int]:
     return payload, pcm_peak(payload)
 
 
+def write_wav(path: Path, payload: bytes, sample_rate: int, channels: int, sample_width: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(channels)
+        handle.setsampwidth(sample_width)
+        handle.setframerate(sample_rate)
+        handle.writeframes(payload)
+
+
+def play_wav(path: Path) -> None:
+    """Play a WAV on the default output, which is the HDMI monitor on this Pi."""
+    aplay = shutil.which("aplay")
+    if aplay:
+        subprocess.run([aplay, "-q", str(path)], check=False)
+        return
+    try:
+        import pygame
+    except ImportError:
+        print(f"Could not play {path}: aplay and pygame are missing.")
+        return
+    if not pygame.mixer.get_init():
+        pygame.mixer.init()
+    sound = pygame.mixer.Sound(str(path))
+    channel = sound.play()
+    while channel is not None and channel.get_busy():
+        time.sleep(0.05)
+
+
 def wait_for_press(button, timeout: float) -> bool:
     deadline = time.monotonic() + max(0.0, timeout)
     while time.monotonic() < deadline:
@@ -266,19 +297,28 @@ def combine(*results: str) -> str:
     return "pass"
 
 
-def show_jpeg(path: Path) -> bool:
+def show_jpeg(path: Path, max_size: tuple[int, int] = (640, 480)) -> bool:
+    """Show the camera photo in a normal window, so the terminal stays visible."""
     try:
         import pygame
     except ImportError:
-        print("pygame is required to show the camera photo on the display.")
+        print("pygame is required to show the camera photo.")
         return False
-    surface = pygame.display.get_surface()
-    if surface is None:
-        print(f"No display surface; photo is saved at {path}")
-        return path.is_file()
+    if not pygame.display.get_init():
+        pygame.display.init()
     image = pygame.image.load(str(path))
-    image = pygame.transform.scale(image, surface.get_size())
-    surface.blit(image, (0, 0))
+    width, height = image.get_size()
+    scale = min(max_size[0] / max(width, 1), max_size[1] / max(height, 1), 1.0)
+    size = (max(1, int(width * scale)), max(1, int(height * scale)))
+    if size != (width, height):
+        image = pygame.transform.smoothscale(image, size)
+    # Drop a fullscreen slot window first, or set_mode keeps that size.
+    pygame.display.quit()
+    pygame.display.init()
+    screen = pygame.display.set_mode(size)
+    pygame.display.set_caption("CrowFeed camera")
+    pygame.mouse.set_visible(True)
+    screen.blit(image, (0, 0))
     pygame.display.flip()
     pygame.event.pump()
     return True
@@ -382,19 +422,28 @@ def check_camera(
     CAMERA_JPEG.write_bytes(jpeg)
     print(f"Saved camera JPEG to {CAMERA_JPEG}")
 
-    display = bag.track(open_display(config, mock))
     try:
         if not show_jpeg(CAMERA_JPEG):
             return "fail"
         hold(hold_s)
-        return ask("Does the camera photo on the display look right?", auto_yes)
+        return ask("Does the camera photo in the window look right?", auto_yes)
     finally:
-        bag.close_all()
+        try:
+            import pygame
+
+            if pygame.display.get_init():
+                pygame.display.quit()
+        except Exception:
+            pass
 
 
 def check_mic(config: dict, mock: bool, auto_yes: bool, bag: DeviceBag, seconds: float) -> str:
     print("\n=== mic ===")
     mic = bag.track(open_mic(config, mock))
+    loud = b""
+    sample_rate = 16000
+    channels = 1
+    sample_width = 2
     try:
         print(f"Listening for {seconds:.1f} seconds. Stay quiet for the first capture.")
         quiet, quiet_peak = capture_mic(mic, seconds)
@@ -410,10 +459,17 @@ def check_mic(config: dict, mock: bool, auto_yes: bool, bag: DeviceBag, seconds:
             print("Mic returned no samples on the second capture.")
             return "fail"
         print(f"Sound peak: {loud_peak}")
-        heard = ask("Did the mic pick up the clap or spoken sound?", auto_yes)
-        return heard
+        sample_rate = int(getattr(mic, "sample_rate", sample_rate))
+        channels = int(getattr(mic, "channels", channels))
+        sample_width = int(getattr(mic, "sample_width", sample_width))
     finally:
         bag.close_all()
+
+    write_wav(MIC_WAV, loud, sample_rate, channels, sample_width)
+    print(f"Saved mic recording to {MIC_WAV}")
+    print("Playing the recording back on the default output.")
+    play_wav(MIC_WAV)
+    return ask("Did you hear your recording played back?", auto_yes)
 
 
 def check_servo(config: dict, mock: bool, auto_yes: bool, bag: DeviceBag) -> str:
@@ -486,7 +542,7 @@ def main(argv: list[str] | None = None) -> int:
         print("SKIP: not a Raspberry Pi")
         return 0
 
-    config = load_config(args.config)
+    config = load_config(args.db)
     hold_s = 0.05 if args.yes else 1.5
     mic_s = 0.4 if args.yes else 2.0
     bag = DeviceBag()

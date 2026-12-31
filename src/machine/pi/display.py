@@ -1,4 +1,4 @@
-"""Raspberry Pi fullscreen pygame display for the 1024x600 HDMI panel."""
+"""Raspberry Pi pygame display for the 1024x600 HDMI panel."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def use_desktop_session(wait_s: float = DESKTOP_WAIT_S) -> None:
 
 
 class PiDisplay(SlotWindow):
-    """Fullscreen 1024x600 output on the owned Hosyond HDMI display."""
+    """Windowed 1024x600 output on the owned Hosyond HDMI display."""
 
     def __init__(self, config: Optional[dict] = None):
         self.handles_events = True
@@ -66,21 +66,44 @@ class PiDisplay(SlotWindow):
 
     def _open_screen(self) -> None:
         try:
-            self._screen = pygame.display.set_mode((self.width, self.height), pygame.FULLSCREEN)
+            self._screen = pygame.display.set_mode(self._fit_window_size(), pygame.RESIZABLE)
         except pygame.error as exc:
             raise RuntimeError(
-                f"Pi display could not open fullscreen {self.width}x{self.height} over HDMI: {exc}"
+                f"Pi display could not open {self.width}x{self.height} over HDMI: {exc}"
             ) from exc
         pygame.display.set_caption("CrowFeed")
-        pygame.mouse.set_visible(False)
+        pygame.mouse.set_visible(True)
+
+    def _fit_window_size(self) -> tuple[int, int]:
+        try:
+            info = pygame.display.Info()
+            max_w = max(640, int(info.current_w) - 80)
+            max_h = max(400, int(info.current_h) - 120)
+        except pygame.error:
+            max_w, max_h = self.width, self.height
+        scale = min(max_w / float(self.width), max_h / float(self.height), 1.0)
+        return max(320, int(self.width * scale)), max(200, int(self.height * scale))
 
     def _present(self) -> None:
         if self._closed or self._screen is None:
             return
-        self._screen.blit(self.renderer.surface, (0, 0))
+        if not self._can_present():
+            return
+        target = self._screen.get_size()
+        frame = self.renderer.surface
+        if frame.get_size() != target:
+            frame = pygame.transform.scale(frame, target)
+        self._screen.blit(frame, (0, 0))
         pygame.display.flip()
         if self.handles_events:
             pygame.event.pump()
+
+    def resize_window(self, size) -> None:
+        with self._draw_lock:
+            if self._closed or self._screen is None:
+                return
+            self._screen = pygame.display.set_mode(size, pygame.RESIZABLE)
+            self._present()
 
     def minimize(self) -> bool:
         """Hide the game in the desktop taskbar while it keeps running."""
