@@ -97,6 +97,18 @@ class PiServo:
         except Exception:
             return False
 
+    def nudge(self) -> bool:
+        """Move a little, then return to the fill pose, without dumping food."""
+        try:
+            current = float(self._servo.value if self._servo.value is not None else FILL_VALUE)
+            self._servo.value = max(-1.0, min(1.0, current + 0.18))
+            time.sleep(0.18)
+            self._servo.value = FILL_VALUE
+            time.sleep(0.18)
+            return True
+        except Exception:
+            return False
+
     def close(self) -> None:
         try:
             self._servo.value = FILL_VALUE
@@ -123,6 +135,12 @@ class PiServoBank:
         if servo is None:
             return False
         return servo.dispense(food)
+
+    def nudge(self) -> bool:
+        ok = True
+        for servo in self._servos.values():
+            ok = bool(servo.nudge()) and ok
+        return ok
 
     def close(self) -> None:
         while self._servos:

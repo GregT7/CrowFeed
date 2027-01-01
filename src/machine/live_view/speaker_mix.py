@@ -105,14 +105,19 @@ class LiveMix:
                 self._pending = np.pad(self._pending, (0, samples.size - self._pending.size))
             self._pending[: samples.size] += samples.astype(np.int32)
 
-    def mix(self, chunk: bytes) -> bytes:
-        mic = np.frombuffer(chunk, dtype="<i2").astype(np.int32)
+    def take(self, count: int) -> bytes:
+        """Speaker samples for the next chunk, padded with silence."""
+        count = max(int(count), 0)
         with self._lock:
-            count = mic.size
             extra = self._pending[:count]
             self._pending = self._pending[count:]
-        if extra.size < mic.size:
-            extra = np.pad(extra, (0, mic.size - extra.size))
+        if extra.size < count:
+            extra = np.pad(extra, (0, count - extra.size))
+        return np.clip(extra, -32768, 32767).astype("<i2").tobytes()
+
+    def mix(self, chunk: bytes) -> bytes:
+        mic = np.frombuffer(chunk, dtype="<i2").astype(np.int32)
+        extra = np.frombuffer(self.take(mic.size), dtype="<i2").astype(np.int32)
         mixed = np.clip(mic + extra, -32768, 32767).astype("<i2")
         return mixed.tobytes()
 

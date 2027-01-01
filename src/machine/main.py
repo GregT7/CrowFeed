@@ -213,6 +213,7 @@ class CrowFeedApp:
         self.resume_from = Path(resume_from) if resume_from is not None else None
         self.restart_requested = False
         self.restart_delay_s = 0.25
+        self.health_testing = False
         self.read_network = network_status
         self.network_interval_s = 15.0
         self._network: Optional[dict] = None
@@ -244,6 +245,7 @@ class CrowFeedApp:
             log=self.log,
         )
         self.controller.on_wait = self._poll_keys
+        self.controller.should_stop = self._stop.is_set
         threading.Thread(target=self._watch_network, name="crowfeed-network", daemon=True).start()
         if self.force_grid_value is not None:
             self.controller.force_next_grid(self.force_grid_value)
@@ -293,6 +295,7 @@ class CrowFeedApp:
             put_stock=self.put_stock,
             request_restart=self.request_restart,
             feed_now=self.feed_now,
+            run_health_test=self.run_health_test,
         )
         host = str(self.config.get("flask_host", "0.0.0.0"))
         port = int(self.config.get("flask_port", 5000))
@@ -309,6 +312,13 @@ class CrowFeedApp:
     def request_stop(self, *_args) -> None:
         self.restart_requested = False
         self._stop.set()
+        display = getattr(self.hardware, "display", None) if self.hardware is not None else None
+        closer = getattr(display, "close", None)
+        if callable(closer):
+            try:
+                closer()
+            except Exception:
+                pass
 
     def request_restart(self) -> None:
         """Ask run_forever() to save the game and close so main() can reopen it."""
@@ -373,10 +383,41 @@ class CrowFeedApp:
                 "total_rewards": stock.total_rewards,
             }
 
+    def run_health_test(self, part) -> dict:
+        from live_view.health_tests import run_part_test
+
+        with self._lock:
+            hardware = self.hardware
+            hub = None
+            if self.flask_app is not None:
+                hub = self.flask_app.config.get("CROWFEED_HUB")
+            display = getattr(hardware, "display", None) if hardware is not None else None
+            audio = getattr(hardware, "audio", None) if hardware is not None else None
+
+            def restore() -> None:
+                if self.controller is not None:
+                    self.controller._show_resting()
+
+            self.health_testing = True
+            try:
+                return run_part_test(
+                    part,
+                    hub,
+                    hardware,
+                    display=display,
+                    audio=audio,
+                    restore=restore,
+                    mock=self.mock,
+                )
+            finally:
+                self.health_testing = False
+
     def feed_now(self, food) -> dict:
         with self._lock:
             if self.controller is None:
                 raise RuntimeError("machine is not running")
+            if isinstance(food, dict):
+                return self.controller.feed_now(food)
             name = str(food or "peanuts")
             return self.controller.feed_now(name)
 
@@ -401,6 +442,8 @@ class CrowFeedApp:
         with self._lock:
             self._poll_keys()
             if self.controller is None:
+                return
+            if self.health_testing:
                 return
             if self.force_grid_value is not None and self.controller.state in ("idle", "stopped"):
                 self.controller.force_next_grid(self.force_grid_value)

@@ -130,8 +130,8 @@ class PixelTabBar extends StatelessWidget {
     final inset = MediaQuery.paddingOf(context).bottom;
     return DecoratedBox(
       decoration: const BoxDecoration(
-        color: Pixel.bar,
-        border: Border(top: BorderSide(color: Pixel.edgeLight, width: 3)),
+        color: Pixel.background,
+        border: Border(top: BorderSide(color: Pixel.border, width: 3)),
       ),
       child: Padding(
         padding: EdgeInsets.fromLTRB(14, 7, 14, inset > 0 ? 14 : 6),

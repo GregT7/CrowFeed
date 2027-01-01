@@ -75,6 +75,38 @@ class _NullLog:
         return None
 
 
+def _feed_drops(food, count: int = 1) -> list[tuple[str, int]]:
+    """Normalize Feed Now input into (food, count) pairs."""
+    if isinstance(food, dict):
+        if food.get("drops"):
+            items = food["drops"]
+        elif food.get("foods"):
+            counts = food.get("counts") if isinstance(food.get("counts"), dict) else {}
+            items = [{"food": name, "count": counts.get(name, food.get("count", 1))} for name in food["foods"]]
+        else:
+            items = [{"food": food.get("food", "peanuts"), "count": food.get("count", count)}]
+    elif isinstance(food, (list, tuple)):
+        items = food
+    else:
+        items = [{"food": food, "count": count}]
+    drops = []
+    for item in items:
+        if isinstance(item, dict):
+            name = str(item.get("food") or "")
+            n = int(item.get("count", 1))
+        else:
+            name = str(item)
+            n = 1
+        if name not in FOODS:
+            raise ValueError(f"unknown food: {name}")
+        if n < 1:
+            raise ValueError("count must be at least 1")
+        drops.append((name, n))
+    if not drops:
+        raise ValueError("no food to drop")
+    return drops
+
+
 class RoundController:
     """Runs a session of rolls, from the start animation to the end one.
 
@@ -144,6 +176,8 @@ class RoundController:
         # Called while a round waits. The app uses it to keep handling window
         # events, or Windows freezes the slot window 5 seconds into a round.
         self.on_wait = None
+        # Returns True when the window is closing, so waits can stop at once.
+        self.should_stop = None
         self._forced_grid = None
         resting_stock = None if self.stock.is_stopped() else self.stock.remaining()
         self.grid = generate_grid(
@@ -238,10 +272,16 @@ class RoundController:
                 self._play("start")
                 stock = self.stock.remaining()
                 self._animate(lambda progress: self.display.show_start(progress, self.grid, stock), self.start_ms)
+                if self._stopping():
+                    return
                 self._wait_for_sound()
             if self.play_count:
                 self._count_rolls()
+                if self._stopping():
+                    return
                 self._wait_for_sound()
+        if self._stopping():
+            return
         self._show_resting()
 
     def snapshot(self) -> dict:
@@ -303,39 +343,61 @@ class RoundController:
         self._dropping = False
         self._drop_lock_until = time.monotonic() + max(0.0, self.feed_lock_s)
 
-    def feed_now(self, food: str) -> dict:
-        """Drop one serving of [food] from Live, without a spin or a roll."""
-        if food not in FOODS:
-            raise ValueError(f"unknown food: {food}")
+    def feed_now(self, food, count: int = 1) -> dict:
+        """Drop servings from Live, without a spin or a roll.
+
+        [food] may be one food name, or a list of names / {food, count} drops.
+        """
+        drops = _feed_drops(food, count)
         if self.feed_locked():
+            first = drops[0][0] if drops else "peanuts"
             return {
                 "ok": False,
-                "food": food,
+                "food": first,
                 "busy": True,
                 "empty": False,
                 "error": "busy",
                 "remaining_stock": self.stock.remaining(),
             }
-        remaining = self.stock.remaining().get(food, 0)
-        if remaining <= 0:
-            self.display.show_out_of_food(True)
-            self._play("out_of_food")
-            self._log("feed_now", foods_dispensed=[], extra_food=food, empty=True)
-            return {"ok": False, "food": food, "empty": True, "remaining_stock": self.stock.remaining()}
+        dispensed: list[str] = []
+        empty = False
         self._begin_drop()
         try:
-            success = True
-            if self.servo is not None:
-                success = bool(self.servo.dispense(food))
-            if not success:
-                return {"ok": False, "food": food, "empty": False, "remaining_stock": self.stock.remaining()}
-            self._play("drop")
-            self.stock.apply_dispense(food)
-            self.last_foods_dispensed = [food]
-            self._log("feed_now", foods_dispensed=[food], extra_food=food, empty=False)
+            for name, n in drops:
+                for _ in range(n):
+                    remaining = self.stock.remaining().get(name, 0)
+                    if remaining <= 0:
+                        empty = True
+                        self.display.show_out_of_food(True)
+                        self._play("out_of_food")
+                        self._log("feed_now", foods_dispensed=[], extra_food=name, empty=True)
+                        continue
+                    success = True
+                    if self.servo is not None:
+                        success = bool(self.servo.dispense(name))
+                    if not success:
+                        return {
+                            "ok": False,
+                            "food": name,
+                            "foods": dispensed,
+                            "empty": False,
+                            "remaining_stock": self.stock.remaining(),
+                        }
+                    self._play("drop")
+                    self.stock.apply_dispense(name)
+                    dispensed.append(name)
+                    self._log("feed_now", foods_dispensed=[name], extra_food=name, empty=False)
+            self.last_foods_dispensed = list(dispensed)
             if self.state in ("idle", "stopped"):
                 self._show_resting()
-            return {"ok": True, "food": food, "empty": False, "remaining_stock": self.stock.remaining()}
+            first = drops[0][0] if drops else "peanuts"
+            return {
+                "ok": bool(dispensed) and not empty,
+                "food": first if len(drops) == 1 else None,
+                "foods": dispensed,
+                "empty": empty and not dispensed,
+                "remaining_stock": self.stock.remaining(),
+            }
         finally:
             self._end_drop()
 
@@ -439,6 +501,8 @@ class RoundController:
         show(0.0)
         start = next_frame = time.perf_counter()
         while True:
+            if self._stopping():
+                return
             if self.on_wait is not None:
                 self.on_wait()
             self._poll_locked_presses()
@@ -535,6 +599,8 @@ class RoundController:
             )
         self.state = "spinning"
         self._spin_columns()
+        if self._stopping():
+            return
 
         wins = detect_wins(self.grid, **rules)
         self.last_winning_lines = wins
@@ -542,13 +608,19 @@ class RoundController:
             self._handle_win(wins)
         else:
             self._handle_lose()
+        if self._stopping():
+            return
         self._hold_result()
         self._wait_for_sound()
+        if self._stopping():
+            return
         if self.is_stopped():
             self._end_session()
         else:
             self._count_rolls()
         self._wait_for_sound()
+        if self._stopping():
+            return
         self._show_resting()
 
     def _spin_columns(self) -> None:
@@ -645,6 +717,8 @@ class RoundController:
     def _wait_and_poll(self, duration_ms: int) -> None:
         deadline = time.monotonic() + max(0, duration_ms) / 1000.0
         while True:
+            if self._stopping():
+                return
             if self.on_wait is not None:
                 self.on_wait()
             tick = getattr(self.display, "tick_spin", None)
@@ -656,6 +730,10 @@ class RoundController:
                 break
             time.sleep(min(0.01, remaining))
         self._poll_locked_presses()
+
+    def _stopping(self) -> bool:
+        check = self.should_stop
+        return bool(check()) if callable(check) else False
 
     def _poll_locked_presses(self) -> None:
         if self.button is None:

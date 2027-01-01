@@ -44,6 +44,7 @@ class PiAudio:
             or "plughw:1,0"
         )
         self.muted = bool(self.config.get("mute", False))
+        self.volume = 1.0
         self._closed = False
         self._procs: dict[str, subprocess.Popen] = {}
         self._mixer_ready = False
@@ -96,6 +97,15 @@ class PiAudio:
         self.muted = bool(muted)
         if self.muted:
             self.stop()
+
+    def set_volume(self, volume: float) -> None:
+        self.volume = max(0.0, min(1.0, float(volume)))
+        if self._mixer_ready:
+            for sound in self._sounds.values():
+                try:
+                    sound.set_volume(self.volume)
+                except Exception:
+                    pass
 
     def play(self, cue: str) -> None:
         if cue not in AUDIO_CUES:

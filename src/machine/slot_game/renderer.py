@@ -28,25 +28,35 @@ COIN_SHINE = cabinet.COIN_SHINE
 COIN_GEM = cabinet.COIN_GEM
 
 # One (rectangle, lit cell) color pair per winning line, first line first.
-# Outlines are bright; fills stay dark enough for the white food outlines.
+# Fills are vivid; a dark shadow under each food keeps the white outline readable.
 LINE_COLORS = (
-    ((255, 204, 0), (122, 84, 0)),  # gold
-    ((0, 160, 255), (0, 66, 140)),  # blue
-    ((255, 50, 150), (136, 14, 78)),  # pink
-    ((30, 230, 80), (0, 100, 40)),  # green
-    ((255, 128, 0), (138, 58, 0)),  # orange
-    ((170, 90, 255), (80, 30, 150)),  # purple
+    ((255, 230, 40), (214, 150, 0)),  # gold
+    ((40, 190, 255), (0, 120, 220)),  # blue
+    ((255, 80, 180), (220, 30, 120)),  # pink
+    ((50, 255, 110), (0, 170, 60)),  # green
+    ((255, 160, 30), (230, 100, 0)),  # orange
+    ((200, 120, 255), (140, 50, 220)),  # purple
 )
 
-STRIP_H = 24
-STRIP_BG = (14, 22, 56)
-STRIP_EDGE = (79, 107, 196)
-STRIP_TEXT = (220, 230, 255)
+STRIP_H = 28
+STRIP_BG = cabinet.WOOD[2]
+STRIP_EDGE = cabinet.WOOD[5]
+STRIP_TEXT = cabinet.CREAM
 
 # Reels are drawn as the front of a drum. The radius is in cell heights, picked
 # so rows sit on their normal centers at rest and neighbors stay out of sight.
 DRUM_RADIUS = 1.9
 DRUM_ROW_ANGLE = math.asin(1.0 / DRUM_RADIUS)
+
+def _scale_rgba(pixels: np.ndarray, scale: float) -> np.ndarray:
+    """Nearest-neighbor scale of an RGBA sprite."""
+    if scale == 1:
+        return pixels
+    h, w = pixels.shape[:2]
+    image = Image.fromarray(pixels, "RGBA")
+    scaled = image.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.NEAREST)
+    return np.array(scaled)
+
 
 def _surface(pixels: np.ndarray):
     """A pygame surface from an (h, w, 3 or 4) array."""
@@ -263,7 +273,10 @@ class SlotRenderer:
                 pygame.transform.scale(art_image, (size, height)) for height in range(1, size + 1)
             ]
         self._icons = {
-            food: cabinet.shadow_sprite(np.array(Image.open(small_food_path(food)).convert("RGBA")))
+            food: _scale_rgba(
+                cabinet.shadow_sprite(np.array(Image.open(small_food_path(food)).convert("RGBA"))),
+                1.35,
+            )
             for food in FOODS
         }
         empty = pygame.image.load(str(out_of_food_path())).convert_alpha()
@@ -338,17 +351,21 @@ class SlotRenderer:
             left, total = self.rolls
             word = cabinet.label("ROLLS", cabinet.TAN)
             count = cabinet.label(str(left), cabinet.GOLD[4])
-            cabinet.paste(pixels, word, 12, 8)
-            cabinet.paste(pixels, count, 12 + word.shape[1] + 5, 8)
-            left_end = 12 + word.shape[1] + 5 + count.shape[1]
+            # Scale the rolls label up so it reads from across the room.
+            word = _scale_rgba(word, 1.35)
+            count = _scale_rgba(count, 1.35)
+            cabinet.paste(pixels, word, 10, 5)
+            cabinet.paste(pixels, count, 10 + word.shape[1] + 6, 5)
+            left_end = 10 + word.shape[1] + 6 + count.shape[1]
             if 0 < total <= MAX_ROLL_COINS:
                 rows = 1 if total <= 10 else 2
                 per_row = -(-total // rows)
-                step = 11 if per_row <= 9 else 10
-                right_start = art.w - 12 - (per_row * step - (step - 9))
+                coin_art = cabinet.coin(True)
+                step = coin_art.shape[1] + 2
+                right_start = art.w - 10 - (per_row * step - 2)
                 for i in range(total):
                     row, col = divmod(i, per_row)
-                    y = 8 if rows == 1 else 3 + row * 10
+                    y = 4 if rows == 1 else 1 + row * (coin_art.shape[0] - 1)
                     cabinet.paste(pixels, cabinet.coin(i < left), right_start + col * step, y)
         head = cabinet.title(title, colors)
         width = head.shape[1]
@@ -371,10 +388,10 @@ class SlotRenderer:
             icon = self._icons[food]
             count = stock[food]
             text = cabinet.label(str(count), CREAM if count else cabinet.RED)
-            width = icon.shape[1] + 2 + text.shape[1]
+            width = icon.shape[1] + 3 + text.shape[1]
             x = art.w * (2 * i + 1) // 8 - width // 2
             cabinet.paste(pixels, icon, x, middle - (icon.shape[0] - 2) // 2)
-            cabinet.paste(pixels, text, x + icon.shape[1] + 2, middle - 5)
+            cabinet.paste(pixels, text, x + icon.shape[1] + 3, middle - 5)
 
     def network_text(self) -> str:
         wifi, ip = self.network or ("", "")
@@ -387,12 +404,14 @@ class SlotRenderer:
         if self.network is None:
             return
         if self._strip_key != self.network:
-            strip = self.pygame.Surface((self.width, STRIP_H))
-            strip.fill(STRIP_BG)
-            strip.fill(STRIP_EDGE, (0, 0, self.width, 2))
-            font = self.pygame.font.Font(None, 24)
-            label = font.render(self.network_text().replace("\0", ""), True, STRIP_TEXT)
-            strip.blit(label, label.get_rect(center=(self.width // 2, STRIP_H // 2 + 1)))
+            pixels = cabinet.wood_strip(self.art_w, max(8, round(STRIP_H / max(self.sy, 1))))
+            pixels[:, :] = STRIP_BG
+            pixels[0, :] = STRIP_EDGE
+            text = cabinet.label(self.network_text().replace("\0", ""), STRIP_TEXT)
+            x = max(2, (pixels.shape[1] - text.shape[1]) // 2)
+            y = max(0, (pixels.shape[0] - text.shape[0]) // 2)
+            cabinet.paste(pixels, text, x, y)
+            strip = self.pygame.transform.scale(_surface(pixels), (self.width, STRIP_H))
             self._strip, self._strip_key = strip, self.network
         self.surface.blit(self._strip, (0, self.height - STRIP_H))
 
@@ -436,7 +455,7 @@ class SlotRenderer:
         self.surface.blit(self._drum_shade, window.topleft)
         self.surface.set_clip(previous)
 
-    def _draw_drum_food(self, col: int, food: str, row: float) -> None:
+    def _draw_drum_food(self, col: int, food: str, row: float, shadow: bool = False) -> None:
         window = self._reel_window(col)
         angle = (row - 1.0) * DRUM_ROW_ANGLE
         if abs(angle) >= math.pi / 2:
@@ -444,7 +463,12 @@ class SlotRenderer:
         height = max(1, round(self._drum_size * math.cos(angle)))
         x = window.x + (window.w - self._drum_size) // 2
         y = round(window.y + window.h / 2.0 + DRUM_RADIUS * self.cell_h * math.sin(angle) - height / 2.0)
-        self.surface.blit(self._drum_images[food][height - 1], (x, y))
+        image = self._drum_images[food][height - 1]
+        if shadow:
+            shade = image.copy()
+            shade.fill((0, 0, 0, 160), special_flags=self.pygame.BLEND_RGBA_MULT)
+            self.surface.blit(shade, (x + 3, y + 3))
+        self.surface.blit(image, (x, y))
 
     def _draw_posts(self) -> None:
         for col, image in enumerate(self._posts):
@@ -470,7 +494,7 @@ class SlotRenderer:
                 rect = self.cell_rects[row][col]
                 if (row, col) in fills:
                     pygame.draw.rect(self.surface, fills[(row, col)], rect)
-                    self._draw_drum_food(col, grid[row][col], row)
+                    self._draw_drum_food(col, grid[row][col], row, shadow=True)
                 else:
                     self.surface.blit(veil, rect[:2])
 
@@ -541,7 +565,11 @@ class SlotRenderer:
             pygame.draw.rect(self.surface, LINE_COLORS[i % len(LINE_COLORS)][1], square)
             pygame.draw.rect(self.surface, LINE_COLORS[i % len(LINE_COLORS)][0], square, width=14)
             image = pygame.transform.scale(self._art[line["food"]], (icon, icon))
-            self.surface.blit(image, image.get_rect(center=square.center))
+            shade = image.copy()
+            shade.fill((0, 0, 0, 160), special_flags=pygame.BLEND_RGBA_MULT)
+            dest = image.get_rect(center=square.center)
+            self.surface.blit(shade, dest.move(4, 4))
+            self.surface.blit(image, dest)
 
     def render_food(self, food, state: str, progress: float = 0.0) -> None:
         """Dark tray screen with one large still food. Pay scales and drops it."""
@@ -646,7 +674,7 @@ class SlotRenderer:
         per_row = 5 if total <= 10 else 10
         rows = max(1, -(-total // per_row))
         step = min(170, (self.width - 120) // per_row)
-        side = int(step * 0.8)
+        side = int(step * 0.92)
         coins = {lit: self.pygame.transform.scale(_surface(cabinet.coin(lit, big=True)), (side, side)) for lit in (True, False)}
         middle = self.height * 0.42
         for i in range(total):
@@ -771,6 +799,17 @@ class SlotRenderer:
                         art.set_at((cx, cy), CREAM)
             self._red_x = pygame.transform.scale(art, (side * block, side * block))
         self.surface.blit(self._red_x, self._red_x.get_rect(center=(self.width // 2, self.height // 2)))
+
+    def render_health_pin(self, pin: str) -> None:
+        """Show a large PIN so the operator can match it on the phone."""
+        self.last_state = "health_pin"
+        self.last_winning_lines = []
+        self.last_win_rects = []
+        self._fill(cabinet.WOOD[2])
+        title = self._up(cabinet.title("HEALTH PIN", big=False))
+        digits = self._up(cabinet.title(str(pin), big=True))
+        self.surface.blit(title, title.get_rect(center=(self.width // 2, self.height // 2 - 80)))
+        self.surface.blit(digits, digits.get_rect(center=(self.width // 2, self.height // 2 + 20)))
 
     def render_out_of_food(self, emphasize, grid=None, stock=None) -> None:
         emphasize = bool(emphasize)

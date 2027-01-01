@@ -99,6 +99,24 @@ class AppCache {
     }
   }
 
+  /// Drop every saved value, including other machines.
+  Future<void> clear() async {
+    _values.clear();
+    _media.clear();
+    _loading.clear();
+    final dir = _dir;
+    if (dir == null) return;
+    try {
+      if (await dir.exists()) {
+        await for (final item in dir.list()) {
+          try {
+            await item.delete(recursive: true);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
   /// Marks a saved value stale so the next read asks the machine.
   void expire(Uri machine, String name) {
     final key = _key(machine, name);

@@ -33,6 +33,7 @@ class LiveSession {
     required this.onLost,
     this.cameraId,
     this.decodeFrame,
+    this.audioSource = 'both',
   });
 
   final Uri machine;
@@ -51,6 +52,9 @@ class LiveSession {
 
   /// Decode one JPEG before [onFrame]. Tests can pass a slow stub.
   final Future<void> Function(Uint8List jpeg)? decodeFrame;
+
+  /// `mic`, `game`, or `both`.
+  final String audioSource;
 
   /// Both feeds send several times a second, so a longer silence is a lost link.
   static const _patience = Duration(seconds: 5);
@@ -146,7 +150,8 @@ class LiveSession {
 
   /// Each piece of sound is a 20-byte header, then the samples.
   Future<void> _readAudio() async {
-    final response = await _open('/audio');
+    final source = audioSource.trim().isEmpty ? 'both' : audioSource.trim();
+    final response = await _open('/audio?source=${Uri.encodeQueryComponent(source)}');
     final rate = int.parse(response.headers.value('X-Sample-Rate') ?? '16000');
     final reader = ByteReader(response.timeout(_patience));
     while (!_closed) {

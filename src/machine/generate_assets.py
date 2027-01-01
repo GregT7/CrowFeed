@@ -45,17 +45,17 @@ def draw_peanuts() -> Image.Image:
 def draw_blueberries() -> Image.Image:
     image, draw = _new_symbol()
     berries = (
-        ((78, 118, 138, 178), (46, 78, 168, 255)),
-        ((118, 108, 182, 172), (58, 96, 196, 255)),
-        ((96, 72, 160, 136), (38, 64, 150, 255)),
+        ((78, 118, 138, 178), (72, 148, 255, 255)),
+        ((118, 108, 182, 172), (96, 176, 255, 255)),
+        ((96, 72, 160, 136), (58, 132, 246, 255)),
     )
     for box, color in berries:
-        _circle(draw, box, color, outline=(18, 28, 78, 255), width=5)
+        _circle(draw, box, color, outline=(28, 64, 150, 255), width=5)
         hx0, hy0, hx1, hy1 = box
-        _circle(draw, (hx0 + 14, hy0 + 12, hx0 + 30, hy0 + 26), (170, 200, 255, 200))
+        _circle(draw, (hx0 + 14, hy0 + 12, hx0 + 30, hy0 + 26), (220, 236, 255, 230))
         cx = (hx0 + hx1) // 2
         cy = hy0 + 10
-        draw.polygon([(cx, cy - 10), (cx - 8, cy + 4), (cx + 8, cy + 4)], fill=(34, 92, 48, 255))
+        draw.polygon([(cx, cy - 10), (cx - 8, cy + 4), (cx + 8, cy + 4)], fill=(46, 150, 72, 255))
     return white_outline(image, 6)
 
 
@@ -375,10 +375,8 @@ def generate_all(force: bool = False, timed: bool = False) -> list[Path]:
     for food, drawer in FOOD_DRAWERS.items():
         path = FOODS_DIR / f"{food}.png"
         # Keep the hand-authored pixel-art reel symbols unless they are missing.
-        if not path.is_file():
+        if not path.is_file() or (force and food == "blueberries"):
             drawer().save(path)
-            written.append(path)
-        elif force:
             written.append(path)
         small = FOODS_DIR / "small" / f"{food}.png"
         if force or not small.is_file():

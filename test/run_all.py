@@ -43,6 +43,7 @@ TESTS = [
     "26_live_session.py",
     "27_delete_recording.py",
     "28_cabinet.py",
+    "29_release_fixes.py",
 ]
 
 

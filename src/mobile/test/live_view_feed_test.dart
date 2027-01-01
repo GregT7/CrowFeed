@@ -21,7 +21,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    final dropped = <String>[];
+    final dropped = <Map<String, int>>[];
     await tester.pumpWidget(
       MaterialApp(
         home: LiveViewScreen(
@@ -29,7 +29,7 @@ void main() {
             cameras: [MachineCamera(id: 'csi', name: 'CSI')],
             main: 'csi',
           ),
-          feedNow: (_, food) async => dropped.add(food),
+          feedNow: (_, drops) async => dropped.add(Map<String, int>.from(drops)),
           loadStock: (_) async => MachineStock.fromJson({
             'stock': {'peanuts': 5, 'grapes': 10},
             'loaded': {'peanuts': 7, 'grapes': 10},
@@ -45,8 +45,8 @@ void main() {
     await tester.pumpAndSettle();
 
     Rect at(String tip) => tester.getRect(find.byTooltip(tip));
-    expect(at('Record').left, at('Turn Sound Off').left);
-    expect(at('Turn Sound Off').bottom, lessThan(at('Record').top));
+    expect(at('Record').left, at('Sound').left);
+    expect(at('Sound').bottom, lessThan(at('Record').top));
     expect(at('Feed Now').left, greaterThan(at('Record').right));
     expect(at('Feed Now').bottom, at('Record').bottom);
     expect(at('Show Logs').left, at('Feed Now').left);
@@ -64,7 +64,9 @@ void main() {
 
     await tester.tap(find.byKey(const Key('feed-drop')));
     await tester.pumpAndSettle();
-    expect(dropped, ['peanuts']);
+    expect(dropped, [
+      {'peanuts': 1},
+    ]);
     expect(
       tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.restaurant)).onPressed,
       isNull,
@@ -74,10 +76,17 @@ void main() {
 
     await tester.tap(find.byTooltip('Feed Now'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('feed-peanuts')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('feed-grapes')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('feed-plus-grapes')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('feed-drop')));
     await tester.pumpAndSettle();
-    expect(dropped, ['peanuts', 'grapes']);
+    expect(dropped, [
+      {'peanuts': 1},
+      {'grapes': 2},
+    ]);
   });
 }

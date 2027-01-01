@@ -1,9 +1,14 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../cache.dart';
 import '../format.dart';
+import '../live_view/jpeg_decode.dart';
 import '../live_view/live_session.dart';
 import '../live_view/machine_address.dart';
+import '../live_view/sound_player.dart';
 import '../logs/logs_client.dart';
 import '../theme.dart';
 import 'parts_health.dart';
@@ -28,6 +33,7 @@ class HealthScreen extends StatefulWidget {
     this.loadParts,
     this.onFilterLogs,
     this.logsClient,
+    this.runTest,
   });
 
   /// Test hook. The running app uses [fetchPartsHealth].
@@ -38,6 +44,9 @@ class HealthScreen extends StatefulWidget {
 
   /// Loads a part's logs. Tests can pass a stub.
   final LogsClient? logsClient;
+
+  /// Runs one interactive part test. Tests can pass a stub.
+  final Future<PartTestResult> Function(Uri machine, String part)? runTest;
 
   @override
   State<HealthScreen> createState() => _HealthScreenState();
@@ -60,6 +69,16 @@ class _HealthScreenState extends State<HealthScreen> {
   bool _logsLoading = false;
   LogsClient? _logs;
   bool _ownsLogs = false;
+  final _sound = SoundPlayer();
+  String? _testing;
+  String? _testMessage;
+  String? _testPin;
+  Uint8List? _cameraFrame;
+  LiveSession? _cameraSession;
+  Timer? _buttonTick;
+  int _buttonLeft = 0;
+  final _warned = <String>{};
+  final _passed = <String>{};
 
   @override
   void initState() {
@@ -75,6 +94,9 @@ class _HealthScreenState extends State<HealthScreen> {
 
   @override
   void dispose() {
+    _buttonTick?.cancel();
+    _cameraSession?.close();
+    _sound.stop();
     if (_ownsLogs) _logs?.close();
     super.dispose();
   }
@@ -176,6 +198,80 @@ class _HealthScreenState extends State<HealthScreen> {
     }
   }
 
+  Future<void> _runTest(String part) async {
+    final machine = _machine;
+    if (machine == null) return;
+    setState(() {
+      _testing = part;
+      _testMessage = null;
+      _testPin = null;
+      _cameraFrame = null;
+    });
+    if (part == 'button') {
+      _buttonLeft = 10;
+      _buttonTick?.cancel();
+      _buttonTick = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!mounted) return;
+        setState(() => _buttonLeft = (_buttonLeft - 1).clamp(0, 10));
+        if (_buttonLeft <= 0) timer.cancel();
+      });
+    }
+    if (part == 'camera') {
+      _cameraSession?.close();
+      _cameraSession = LiveSession(
+        machine,
+        cameraId: 'csi',
+        decodeFrame: decodeJpegOffUi,
+        onFrame: (jpeg) {
+          if (mounted) setState(() => _cameraFrame = jpeg);
+        },
+        onLost: () {},
+      )..start();
+    }
+    try {
+      final run = widget.runTest ?? runPartTest;
+      final result = await run(machine, part);
+      if (!mounted) return;
+      if (part == 'mic' && result.wav != null) {
+        await _playWav(Uint8List.fromList(result.wav!));
+      }
+      setState(() {
+        _testMessage = result.detail;
+        _testPin = result.pin;
+        if (result.warn || !result.ok) {
+          _warned.add(part);
+          _passed.remove(part);
+        } else {
+          _passed.add(part);
+          _warned.remove(part);
+        }
+      });
+      if (part == 'camera') {
+        await Future<void>.delayed(Duration(seconds: (result.seconds ?? 4).round()));
+      }
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _testMessage = error.toString();
+        _warned.add(part);
+      });
+    } finally {
+      _buttonTick?.cancel();
+      _cameraSession?.close();
+      _cameraSession = null;
+      if (mounted) setState(() => _testing = null);
+    }
+  }
+
+  Future<void> _playWav(Uint8List wav) async {
+    if (wav.length < 44) return;
+    final pcm = wav.sublist(44);
+    final rate = ByteData.sublistView(wav).getUint32(24, Endian.little);
+    _sound.play(pcm, rate == 0 ? 16000 : rate);
+    await Future<void>.delayed(const Duration(seconds: 2));
+    _sound.stop();
+  }
+
   void _showLess() {
     setState(() {
       _logLimit = _firstLimit;
@@ -254,9 +350,18 @@ class _HealthScreenState extends State<HealthScreen> {
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (_warned.contains(part.name))
+                    const Padding(
+                      padding: EdgeInsets.only(right: 6),
+                      child: PixelIcon(Icons.warning, color: Pixel.gold),
+                    ),
                   PixelIcon(
-                    part.ok ? Icons.check_circle : Icons.cancel,
-                    color: part.ok ? Pixel.green : Pixel.red,
+                    (_passed.contains(part.name) || part.ok)
+                        ? Icons.check_circle
+                        : Icons.cancel,
+                    color: (_passed.contains(part.name) || part.ok)
+                        ? Pixel.green
+                        : Pixel.red,
                   ),
                   const SizedBox(width: 8),
                   AnimatedRotation(
@@ -303,6 +408,35 @@ class _HealthScreenState extends State<HealthScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_logsLoading) const LinearProgressIndicator(),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                key: Key('health-test-$part'),
+                onPressed: _testing == null ? () => _runTest(part) : null,
+                icon: const PixelIcon(Icons.play_arrow),
+                label: Text(_testing == part ? 'Testing...' : 'Test'),
+              ),
+            ),
+            if (_testing == part && part == 'button')
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('Press the button: $_buttonLeft s'),
+              ),
+            if (_testPin != null && _openPart == 'display' && part == 'display')
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('PIN $_testPin', key: const Key('health-pin')),
+              ),
+            if (_cameraFrame != null && part == 'camera')
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Image.memory(_cameraFrame!, height: 140, fit: BoxFit.contain),
+              ),
+            if (_testMessage != null && _openPart == part)
+              Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 8),
+                child: Text(_testMessage!),
+              ),
             if (!_logsLoading && _partLogs.isEmpty)
               const Text('No logs for this part.'),
             for (final (i, event) in _partLogs.indexed)
@@ -343,18 +477,20 @@ class _HealthScreenState extends State<HealthScreen> {
             Wrap(
               alignment: WrapAlignment.center,
               children: [
-                TextButton(
+                IconButton(
                   key: Key('health-expand-$part'),
+                  tooltip: 'Show More Logs',
                   onPressed: _logsLoading
                       ? null
                       : () => _loadPartLogs(part, _logLimit + _moreLimit),
-                  child: const Text('Show More Logs'),
+                  icon: const PixelIcon(Icons.expand_more),
                 ),
                 if (_logLimit > _firstLimit)
-                  TextButton(
+                  IconButton(
                     key: Key('health-less-$part'),
+                    tooltip: 'Show Less Logs',
                     onPressed: _showLess,
-                    child: const Text('Show Less Logs'),
+                    icon: const PixelIcon(Icons.expand_less),
                   ),
               ],
             ),

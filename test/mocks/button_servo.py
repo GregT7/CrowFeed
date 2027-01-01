@@ -44,6 +44,7 @@ class MockServo:
 
     def __init__(self):
         self.dispenses: List[str] = []
+        self.nudges = 0
         self.fail_next = False
 
     def dispense(self, food: str) -> bool:
@@ -51,6 +52,10 @@ class MockServo:
             self.fail_next = False
             return False
         self.dispenses.append(food)
+        return True
+
+    def nudge(self) -> bool:
+        self.nudges += 1
         return True
 
     def close(self) -> None:

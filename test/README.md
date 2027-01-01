@@ -40,6 +40,7 @@ Windows bench tests use the mock hardware in `test/mocks/`, which `--mock` runs 
 31. `python test/26_live_session.py` — `/session` reports session number, time, and Feed Now totals
 32. `python test/27_delete_recording.py` — `POST /recordings/delete` removes a finished folder
 33. `python test/28_cabinet.py` — wooden pixel-art cabinet, cooler mealworm, darker win fills
+34. `python test/29_release_fixes.py` — multi-feed, audio sources, health tests, and quit during a wait
 
 ## Full mock suite
 

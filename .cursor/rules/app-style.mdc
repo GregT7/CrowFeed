@@ -9,8 +9,9 @@ alwaysApply: false
 Every bordered container in the phone app is filled with a solid pixel-art color.
 
 - Use `PixelFill`, `PixelPanel`, `PixelTile`, `PixelToggle`, `PixelDialog`, and `PixelStat` from `lib/theme.dart`.
-- The default fill is deep blue (`Pixel.panel`, `Pixel.field`). Tint it with `PixelFill.tint` for emphasis.
-- Keep wood and brown colors for the page background only. Never leave a bordered box transparent, black, or wood-filled.
+- The default fill is dark wood (`Pixel.panel`, `Pixel.field`). Tint it with `PixelFill.tint` for emphasis.
+- Use a variety of palette colors for fills when it helps a screen read. The footer stays dark wood.
+- Never leave a bordered box transparent or black.
 - Use `PixelDropdown` for every dropdown and give each option an icon.
 - Use `FoodText` wherever text names a food.
 - Show only real readings. Hide a value the machine cannot report.

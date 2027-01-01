@@ -164,6 +164,9 @@ class SlotWindow:
     def show_end(self, progress) -> None:
         self._show(self.renderer.render_end, progress)
 
+    def show_health_pin(self, pin: str) -> None:
+        self._show(self.renderer.render_health_pin, pin)
+
     def close(self) -> None:
         if self._closed:
             return

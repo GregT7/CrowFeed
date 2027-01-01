@@ -33,8 +33,8 @@ void main() {
             cameras: [MachineCamera(id: 'csi', name: 'CSI')],
             main: 'csi',
           ),
-          feedNow: (_, food) async {
-            logs.drops.add(food);
+          feedNow: (_, drops) async {
+            logs.drops.addAll(drops.keys);
           },
           findMachine: () async => null,
         ),
@@ -80,6 +80,8 @@ void main() {
     await tester.tap(find.byTooltip('Feed Now'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(const Key('feed-peanuts')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('feed-grapes')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('feed-drop')));

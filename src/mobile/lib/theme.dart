@@ -21,7 +21,7 @@ abstract final class Pixel {
   static const goldLight = Color(0xFFFFE68C);
   static const cream = Color(0xFFFFF4D6);
   static const reel = Color(0xFF120E0E);
-  static const muted = Color(0xFFB4C4E8);
+  static const muted = Color(0xFFD2B482);
   static const red = Color(0xFFE63030);
   static const green = Color(0xFF28C850);
   static const blue = Color(0xFF0096FF);
@@ -30,14 +30,14 @@ abstract final class Pixel {
   static const purple = Color(0xFF9650FF);
   static const teal = Color(0xFF1EC8B4);
 
-  /// Deep blue fills and edges shared by every container.
-  static const panel = Color(0xFF1C2E6B);
-  static const panelAlt = Color(0xFF243A82);
-  static const field = Color(0xFF111C47);
-  static const bar = Color(0xFF152257);
-  static const edge = Color(0xFF4F6BC4);
-  static const edgeLight = Color(0xFF8FA8F5);
-  static const selected = Color(0xFF3B57B8);
+  /// Dark wood fills and gold edges, with room for accent tints.
+  static const panel = Color(0xFF3A2214);
+  static const panelAlt = Color(0xFF4A2C18);
+  static const field = Color(0xFF1C0E0A);
+  static const bar = Color(0xFF1C0E0A);
+  static const edge = Color(0xFF9A6A2C);
+  static const edgeLight = Color(0xFFE8BC40);
+  static const selected = Color(0xFF6A3A1B);
   static const failFill = Color(0xFF6B1C3A);
 
   /// The slot machine's win-line colors.
@@ -213,14 +213,7 @@ class PixelFill extends Decoration {
   });
 
   /// A fill tinted toward [color] that still carries light text.
-  ///
-  /// Gold and orange turn brown when mixed with blue, so they use a
-  /// brighter blue fill and keep their own color for the frame.
   static Color tint(Color color, [double amount = 0.35]) {
-    final hue = HSVColor.fromColor(color).hue;
-    if (hue >= 15 && hue <= 70) {
-      return Color.lerp(Pixel.panel, const Color(0xFF5A6CF0), amount * 1.3)!;
-    }
     return Color.lerp(Pixel.panel, color, amount)!;
   }
 

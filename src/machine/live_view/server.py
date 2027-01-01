@@ -83,6 +83,8 @@ class LiveHub:
             camera_id: {"jpeg": b"", "ts": 0.0, "frame_id": 0} for camera_id in self.camera_order
         }
         self._latest_audio = b""
+        self._latest_mic = b""
+        self._latest_game = b""
         self._latest_audio_ts = 0.0
         self._audio_id = 0
         self._audio_seq = 0
@@ -202,7 +204,7 @@ class LiveHub:
             latest = self._frames[camera_id]
             return latest["jpeg"], latest["ts"], latest["frame_id"]
 
-    def wait_audio(self, last_id: int, timeout: float = 1.0):
+    def wait_audio(self, last_id: int, timeout: float = 1.0, source: str = "both"):
         deadline = time.time() + timeout
         with self._audio_ready:
             while not self._stop.is_set() and self._audio_id == last_id:
@@ -210,7 +212,14 @@ class LiveHub:
                 if remaining <= 0:
                     break
                 self._audio_ready.wait(remaining)
-            return self._latest_audio, self._latest_audio_ts, self._audio_id, self._audio_seq
+            source = str(source or "both").strip().lower()
+            if source == "mic":
+                chunk = self._latest_mic
+            elif source in {"game", "speaker"}:
+                chunk = self._latest_game
+            else:
+                chunk = self._latest_audio
+            return chunk, self._latest_audio_ts, self._audio_id, self._audio_seq
 
     def stopped(self) -> bool:
         return self._stop.is_set()
@@ -291,10 +300,16 @@ class LiveHub:
                     break
                 if not chunk:
                     continue
+                mic_chunk = chunk
+                game_chunk = b""
                 if self.channels == 1 and self.sample_width == 2:
-                    chunk = self.speaker.mix(chunk)
+                    samples = len(chunk) // 2
+                    game_chunk = self.speaker.take(samples)
+                    chunk = _mix_pcm(mic_chunk, game_chunk)
                 timestamp = float(getattr(self.mic, "last_timestamp", 0.0) or time.time())
                 with self._audio_ready:
+                    self._latest_mic = mic_chunk
+                    self._latest_game = game_chunk or mic_chunk
                     self._latest_audio = chunk
                     self._latest_audio_ts = timestamp
                     self._audio_id += 1
@@ -309,6 +324,17 @@ class LiveHub:
         except Exception:
             if not self._stop.is_set():
                 self._stop.set()
+
+
+def _mix_pcm(mic: bytes, game: bytes) -> bytes:
+    import numpy as np
+
+    left = np.frombuffer(mic, dtype="<i2").astype(np.int32)
+    right = np.frombuffer(game, dtype="<i2").astype(np.int32)
+    if right.size < left.size:
+        right = np.pad(right, (0, left.size - right.size))
+    mixed = np.clip(left + right[: left.size], -32768, 32767).astype("<i2")
+    return mixed.tobytes()
 
 
 def pack_audio_frame(seq: int, timestamp: float, payload: bytes) -> bytes:
@@ -353,6 +379,7 @@ def create_app(
     put_stock=None,
     request_restart=None,
     feed_now=None,
+    run_health_test=None,
 ) -> Flask:
     """Serve these cameras and mic. shutdown_app() closes them."""
     hub = LiveHub(camera, mic, cameras=cameras)
@@ -496,6 +523,31 @@ def create_app(
                 )
         return jsonify(report)
 
+    @app.route("/health/test", methods=["POST"])
+    def health_test():
+        payload = request.get_json(silent=True) or {}
+        part = payload.get("part") if isinstance(payload, dict) else None
+        runner = run_health_test
+        try:
+            if runner is None:
+                from live_view.health_tests import run_part_test
+
+                result = run_part_test(
+                    part,
+                    hub,
+                    app.config.get("CROWFEED_HARDWARE"),
+                    display=display,
+                    audio=audio,
+                )
+            else:
+                result = runner(part)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 500
+        status = 200 if result.get("ok") or result.get("warn") else 409
+        return jsonify(result), status
+
     @app.route("/sync")
     def sync():
         return jsonify(hub.snapshot())
@@ -549,9 +601,9 @@ def create_app(
         if feed_now is None:
             return jsonify({"ok": False, "error": "feed is not available"}), 503
         payload = request.get_json(silent=True) or {}
-        food = payload.get("food", "peanuts") if isinstance(payload, dict) else "peanuts"
+        body = payload if isinstance(payload, dict) else {"food": "peanuts"}
         try:
-            saved = feed_now(food)
+            saved = feed_now(body if (body.get("foods") or body.get("drops") or body.get("count")) else body.get("food", "peanuts"))
         except ValueError as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
         except Exception as exc:
@@ -803,10 +855,12 @@ def create_app(
 
     @app.route("/audio")
     def audio():
+        source = str(request.args.get("source") or "both")
+
         def generate():
             last_id = 0
             while not hub.stopped():
-                chunk, timestamp, audio_id, seq = hub.wait_audio(last_id, timeout=1.0)
+                chunk, timestamp, audio_id, seq = hub.wait_audio(last_id, timeout=1.0, source=source)
                 if not chunk or audio_id == last_id:
                     continue
                 last_id = audio_id

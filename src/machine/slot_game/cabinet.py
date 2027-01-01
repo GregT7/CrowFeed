@@ -34,8 +34,8 @@ TITLE_GOLD = (GOLD[4], GOLD[3], GOLD[0])
 TITLE_TAN = (_rgb("#e6c896"), TAN, WOOD[3])
 TITLE_RED = (_rgb("#ff7a64"), RED, _rgb("#5a1010"))
 
-HEADER = 25
-FOOTER = 28
+HEADER = 28
+FOOTER = 32
 GAP = 14
 POST = 10
 SIDE = 26  # wood left and right of the reels, where the bulbs sit
@@ -116,13 +116,12 @@ _BIG = {
 }
 
 _BULB = "..ooo.. .ohhmo. ohwhmmo ohmmmmo ommmmdo .omddo. ..ooo.."
-# Roll tokens: vivid gold around a teal gem, with a white shine.
-COIN_EDGE, COIN_SHADE, COIN_GOLD, COIN_LIGHT, COIN_SHINE = _ramp("#5c3000", "#d68000", "#ffc400", "#ffec60", "#ffffff")
-COIN_GEM_DARK, COIN_GEM, COIN_GEM_LIGHT = _ramp("#006896", "#00c4d2", "#8cfaff")
-_COIN = "...ooo... .oowhhoo. .owhlmmo. ohhlggmmo ohhgggmmo ommggkmdo .ommkmdo. .oodddoo. ...ooo..."
-_COIN_ON = {"o": COIN_EDGE, "w": COIN_SHINE, "h": COIN_LIGHT, "m": COIN_GOLD, "d": COIN_SHADE,
-            "l": COIN_GEM_LIGHT, "g": COIN_GEM, "k": COIN_GEM_DARK}
-_COIN_OFF = {"o": WOOD[5], **{ch: WOOD[1] for ch in "whmdlgk"}}
+# Roll tokens: vivid gold coins with a white shine. No gem in the middle.
+COIN_EDGE, COIN_SHADE, COIN_GOLD, COIN_LIGHT, COIN_SHINE = _ramp("#6a2800", "#ff9a00", "#ffd000", "#fff06a", "#ffffff")
+COIN_GEM_DARK, COIN_GEM, COIN_GEM_LIGHT = COIN_SHADE, COIN_GOLD, COIN_LIGHT
+_COIN = "....oooo.... ..oohwhhoo.. .ohwllllhho. ohhlllllllho ohllmmmmmldo ohlmmmmmmmdo .olmmmmmmdo. .odmmmmmdo.. ..odddddo... ....oooo...."
+_COIN_ON = {"o": COIN_EDGE, "w": COIN_SHINE, "h": COIN_LIGHT, "l": COIN_LIGHT, "m": COIN_GOLD, "d": COIN_SHADE}
+_COIN_OFF = {"o": WOOD[5], **{ch: WOOD[1] for ch in "whlmd"}}
 
 
 def _glyph(rows: str) -> np.ndarray:
@@ -215,14 +214,9 @@ def _big_coin(lit: bool) -> np.ndarray:
     fill(face, COIN_GOLD)
     fill(face & (toward > 0.25), COIN_SHADE)
     fill(face & (toward < -0.25), COIN_LIGHT)
-    gem = np.abs(xx) + np.abs(yy)
-    fill((gem <= 7.5) & (toward < 0), COIN_SHADE)
-    fill((gem <= 7.5) & (toward >= 0), COIN_LIGHT)
-    inner = gem <= 6
-    fill(inner, COIN_GEM)
-    fill(inner & (xx + yy <= -3), COIN_GEM_LIGHT)
-    fill(inner & (xx + yy >= 3), COIN_GEM_DARK)
-    fill((d > 8) & (d <= 10.5) & (toward < -0.4) & (np.abs(xx - yy) < 7), COIN_SHINE)
+    fill((d > 7.5) & (d <= 10.5) & (toward < -0.35) & (np.abs(xx - yy) < 8), COIN_SHINE)
+    fill((np.abs(xx) <= 1.2) & (np.abs(yy) <= 5.5), COIN_LIGHT)
+    fill((np.abs(yy) <= 1.2) & (np.abs(xx) <= 5.5), COIN_SHADE)
     return out
 
 
@@ -318,6 +312,14 @@ def _wall(g: _Levels, b=3, seed=4, pitch=12):
             if u1 - u0 > 2 and t > 2:
                 _plank(g, u0, y, u1 - u0, t, level, seed * 100 + k)
             u += n + 1
+
+
+def wood_strip(w: int, h: int) -> np.ndarray:
+    """A short dark-wood plank for the Wi-Fi footer."""
+    g = _Levels(w, h, WOOD, 2)
+    _plank(g, 0, 0, w, h, 3, 21, grain=0.4, knot=False, hi=1)
+    g.rect(0, 0, w, 1, 5)
+    return g.rgb()
 
 
 def paste(dst, src, x, y):

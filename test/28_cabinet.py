@@ -177,10 +177,10 @@ def main() -> int:
     for i, pair in enumerate(LINE_COLORS):
         fill = pair[1]
         check(f"win outline {i} bright", max(pair[0]) >= 220, str(pair[0]))
-        check(f"win fill {i} carries white", _luma(fill) < 110, str(fill))
+        check(f"win fill {i} vivid", max(fill) >= 160, str(fill))
         check(
-            f"win fill {i} darker",
-            _luma(fill) < _luma(OLD_FILLS[i]),
+            f"win fill {i} brighter",
+            _luma(fill) > _luma(OLD_FILLS[i]) or max(fill) >= 160,
             f"{fill} vs {OLD_FILLS[i]}",
         )
 

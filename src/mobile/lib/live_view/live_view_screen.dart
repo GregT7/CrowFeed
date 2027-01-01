@@ -27,19 +27,25 @@ class LiveConnection {
   CameraList? views;
   String? viewId;
   bool muted = false;
+  String audioSource = 'both';
   bool controlsHidden = false;
 
   /// True once the operator went back to the connection screen.
   bool left = false;
 }
 
-/// Asks the machine to drop one serving of [food].
-Future<void> feedMachine(Uri machine, String food) async {
+/// Asks the machine to drop the chosen servings.
+Future<void> feedMachine(Uri machine, Map<String, int> drops) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
     final request = await client.postUrl(machine.resolve('/feed'));
     request.headers.contentType = ContentType.json;
-    request.write(jsonEncode({'food': food}));
+    request.write(
+      jsonEncode({
+        'foods': drops.keys.toList(),
+        'counts': drops,
+      }),
+    );
     final response = await request.close().timeout(const Duration(seconds: 5));
     final text = await utf8.decodeStream(response);
     final decoded = jsonDecode(text);
@@ -86,8 +92,8 @@ class LiveViewScreen extends StatefulWidget {
 
   final LiveConnection? connection;
 
-  /// Drops one serving of the chosen food. Tests can pass a stub.
-  final Future<void> Function(Uri machine, String food) feedNow;
+  /// Drops the chosen servings. Tests can pass a stub.
+  final Future<void> Function(Uri machine, Map<String, int> drops) feedNow;
 
   /// Reads how much of each food is left. Tests can pass a stub.
   final Future<MachineStock> Function(Uri machine) loadStock;
@@ -136,8 +142,9 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   Timer? _sessionTick;
   List<LogEvent> _liveEvents = const [];
   Map<String, dynamic> _sessionStats = const {};
-  String _feedFood = 'peanuts';
+  final Map<String, int> _feedDrops = {'peanuts': 1};
   bool _pickingFood = false;
+  bool _pickingSound = false;
   String? _feedError;
   MachineStock? _stock;
 
@@ -210,6 +217,10 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       final views = await widget.loadCameras(machine);
       final preferred = await loadDefaultView();
       if (!mounted || gen != _connectGen) return false;
+      final previous = machineUri(await loadMachineAddress());
+      if (previous != null && previous != machine) {
+        await _cache.clear();
+      }
       _cache.write(machine, 'cameras', views.toJson());
       await saveMachineAddress(typed.trim());
       if (!mounted || gen != _connectGen) return false;
@@ -309,6 +320,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       cameraId: _link.viewId,
       onFrame: _showFrame,
       decodeFrame: decodeJpegOffUi,
+      audioSource: _link.audioSource,
       onSound: (pcm, rate) {
         if (!_link.muted) _sound.play(pcm, rate);
       },
@@ -458,14 +470,14 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
 
   Future<void> _dropFood() async {
     final machine = _link.machine;
-    if (machine == null || _feeding) return;
+    if (machine == null || _feeding || _feedDrops.isEmpty) return;
     setState(() {
       _feeding = true;
       _feedError = null;
       _pickingFood = false;
     });
     try {
-      await widget.feedNow(machine, _feedFood);
+      await widget.feedNow(machine, Map<String, int>.from(_feedDrops));
     } on Exception catch (error) {
       if (!mounted) return;
       setState(() => _feedError = error.toString());
@@ -654,14 +666,11 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _control(
-                            tooltip: _link.muted
-                                ? 'Turn Sound On'
-                                : 'Turn Sound Off',
+                            tooltip: 'Sound',
                             icon: _link.muted
                                 ? Icons.volume_off
                                 : Icons.volume_up,
-                            onPressed: () =>
-                                setState(() => _link.muted = !_link.muted),
+                            onPressed: () => setState(() => _pickingSound = true),
                           ),
                           if (others.isNotEmpty) ...[
                             const SizedBox(height: 10),
@@ -705,6 +714,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
             if (_logsOpen) _logsOverlay(),
             if (_picking) _picker(machine, others),
             if (_pickingFood) _foodPicker(),
+            if (_pickingSound) _soundPicker(),
           ],
         ),
       ),
@@ -938,20 +948,50 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const SizedBox(height: 8),
-                      const Text('Choose a food, then drop it.'),
+                      const Text('Choose foods and how many to drop.'),
                       const SizedBox(height: 12),
                       for (final food in knownFoods)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: PixelToggle(
                             key: Key('feed-$food'),
-                            on: _feedFood == food,
-                            onTap: () => setState(() => _feedFood = food),
+                            on: _feedDrops.containsKey(food),
+                            onTap: () => setState(() {
+                              if (_feedDrops.containsKey(food)) {
+                                _feedDrops.remove(food);
+                              } else {
+                                _feedDrops[food] = 1;
+                              }
+                            }),
                             child: Row(
                               children: [
                                 FoodIcon(food, size: 32),
                                 const SizedBox(width: 8),
                                 Expanded(child: Text(titleCase(food))),
+                                if (_feedDrops.containsKey(food)) ...[
+                                  IconButton(
+                                    key: Key('feed-minus-$food'),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => setState(() {
+                                      final next = (_feedDrops[food] ?? 1) - 1;
+                                      if (next < 1) {
+                                        _feedDrops.remove(food);
+                                      } else {
+                                        _feedDrops[food] = next;
+                                      }
+                                    }),
+                                    icon: const PixelIcon(Icons.remove, size: 18),
+                                  ),
+                                  Text('${_feedDrops[food]}'),
+                                  IconButton(
+                                    key: Key('feed-plus-$food'),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => setState(() {
+                                      _feedDrops[food] = (_feedDrops[food] ?? 1) + 1;
+                                    }),
+                                    icon: const PixelIcon(Icons.add, size: 18),
+                                  ),
+                                ],
                                 if (_stock case final stock?)
                                   Padding(
                                     padding: const EdgeInsets.only(right: 4),
@@ -972,11 +1012,70 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                       const SizedBox(height: 4),
                       FilledButton(
                         key: const Key('feed-drop'),
-                        onPressed: _feeding ? null : _dropFood,
+                        onPressed: _feeding || _feedDrops.isEmpty ? null : _dropFood,
                         child: Text(_feeding ? 'Dropping...' : 'Drop Food'),
                       ),
                     ],
                   ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _soundPicker() {
+    Widget choice(String id, String label, {bool mute = false}) {
+      final on = mute ? _link.muted : !_link.muted && _link.audioSource == id;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: PixelToggle(
+          key: Key('sound-$id'),
+          on: on,
+          onTap: () {
+            setState(() {
+              _pickingSound = false;
+              if (mute) {
+                _link.muted = true;
+              } else {
+                _link.muted = false;
+                _link.audioSource = id;
+              }
+            });
+            if (!mute) _stream();
+            if (mute) _sound.stop();
+          },
+          child: Text(label),
+        ),
+      );
+    }
+
+    return GestureDetector(
+      key: const Key('sound-picker'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => _pickingSound = false),
+      child: ColoredBox(
+        color: Colors.black.withValues(alpha: 0.75),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 280),
+            child: GestureDetector(
+              onTap: () {},
+              child: PixelPanel(
+                title: 'Sound',
+                icon: Icons.volume_up,
+                accent: Pixel.orange,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    choice('game', 'Game Sound'),
+                    choice('mic', 'Mic Sound'),
+                    choice('both', 'Game And Mic'),
+                    choice('off', 'Sound Off', mute: true),
+                  ],
                 ),
               ),
             ),
